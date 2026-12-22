@@ -34,11 +34,10 @@ endif
 
 CXXFLAGS+= -Wall -Wextra -Wswitch-enum -Wswitch-default -fno-common -g #-O2
 
-LDFLAGS+=-shared
-
 ifneq (, $(findstring Darwin,$(OS)))
-CFLAGS += -bundle
-LDFLAGS += -undefined dynamic_lookup
+LDFLAGS += -bundle -undefined dynamic_lookup
+else
+LDFLAGS += -shared
 endif
 
 OBJS = $(APP)_nif.o erl_nif_big.o matrix_kernel_eval.o matrix_kernel.o
