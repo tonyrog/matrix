@@ -16,21 +16,21 @@
  ***************************************************************************/
 
 #ifdef VPROC
-static void VPROC(TYPE* ap, int au,
-		  TYPE_R* cp, int cu,
+static void VPROC(byte_t* ap, int au,
+		  byte_t* cp, int cu,
 		  size_t n, size_t m
 		  PARAMS_DECL)
 {
     LOCALS_DECL
     while(n--) {
 	byte_t* ap1 = ap;
-	byte_t* cp1 = cp;	
+	byte_t* cp1 = cp;
 	size_t m1 = m;
 	while(m1 >= VELEMS(TYPE)) {
 	    VTYPE a = *(VTYPE*)ap1;
 	    ap1 += sizeof(vector_t);
 	    *((VTYPE_R*)cp1) = VOPERATION(a,b);
-	    cp1 += sizeof(vector_t);	    
+	    cp1 += sizeof(vector_t);
 	    m1  -= VELEMS(TYPE);
 	}
 	while(m1--) {

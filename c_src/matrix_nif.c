@@ -8,9 +8,11 @@
 #include <fcntl.h>
 
 #include "erl_nif.h"
+#include "erl_nif_big.h"
 
 // #define NIF_TRACE
 // #define DEBUG
+// #define DEBUG_MAJOR
 
 #ifdef DEBUG
 #include <stdio.h>
@@ -27,8 +29,7 @@
 
 #include "matrix_types.h"
 
-// for testing that USE_VECTOR may be disabled!
-// #undef USE_VECTOR  
+#define MEM_SIZE 0x10000  // 64k
 
 typedef enum {
     ZERO           = 0,
@@ -37,7 +38,6 @@ typedef enum {
     NEGATE         = 3,
     SIGMOID        = 4,
     SIGMOID_PRIME  = 5,
-    SIGMOID_PRIME1 = 6,
     SOFTPLUS       = 7,
     SOFTPLUS_PRIME = 8,
     RELU           = 9,
@@ -46,14 +46,15 @@ typedef enum {
     LEAKY_RELU_PRIME = 12,
     TANH           = 13,
     TANH_PRIME     = 14,
-    TANH_PRIME1    = 15,
     EXP            = 16,
     UNIFORM        = 17,
     NORMAL         = 18,
     RECIPROCAL     = 19,
     SQRT           = 20,
     ABS            = 21,
-    LAST_UNARY_OP  = ABS,
+    SWISH          = 22,
+    SWISH_PRIME    = 23,    
+    LAST_UNARY_OP  = SWISH_PRIME,
 } unary_operation_t;
 
 #define NUM_UNARYOP (LAST_UNARY_OP+1)
@@ -119,8 +120,8 @@ typedef enum {
 #define DECL_ATOM(name) \
     ERL_NIF_TERM atm_##name = 0
 
-#define LOAD_ATOM(env,name)			\
-    atm_##name = enif_make_atom((env),#name)
+#define LOAD_ATOM(name)			\
+    atm_##name = enif_make_atom(env,#name)
 
 #define LOAD_ATOM_STRING(env,name,string)	\
     atm_##name = enif_make_atom((env),string)
@@ -404,9 +405,10 @@ static void matrix_unload(ErlNifEnv* env, void* priv_data);
 
 #define NIF_LIST \
     NIF("create_",      5, matrix_create) \
+    NIF("data",         1, matrix_data) \
     NIF("native_vector_width", 1, matrix_native_vector_width) \
     NIF("preferred_vector_width", 1, matrix_preferred_vector_width) \
-    NIF("identity_",    3, matrix_identity) \
+    NIF("identity_",    4, matrix_identity) \
     NIF("size",         1, matrix_size) \
     NIF("element",      2, matrix_element) \
     NIF("element",      3, matrix_element) \
@@ -450,6 +452,8 @@ static void matrix_unload(ErlNifEnv* env, void* priv_data);
     NIF("transpose_data",2, matrix_transpose_data) \
     NIF("sigmoid",      1, matrix_sigmoid) \
     NIF("sigmoid_prime",2, matrix_sigmoid_prime) \
+    NIF("swish",      1, matrix_swish) \
+    NIF("swish_prime",2, matrix_swish_prime) \
     NIF("relu",          1, matrix_relu) \
     NIF("copy",          1, matrix_copy) \
     NIF("copy",          2, matrix_copy) \
@@ -548,16 +552,16 @@ DECL_ATOM(matrix);
 DECL_ATOM(matrix_t);
 DECL_ATOM(sigmoid);
 DECL_ATOM(sigmoid_prime);
-DECL_ATOM(sigmoid_prime1);
 DECL_ATOM(relu);
 DECL_ATOM(relu_prime);
 DECL_ATOM(leaky_relu);
 DECL_ATOM(leaky_relu_prime);
 DECL_ATOM(tanh);
 DECL_ATOM(tanh_prime);
-DECL_ATOM(tanh_prime1);
 DECL_ATOM(softplus);
 DECL_ATOM(softplus_prime);
+DECL_ATOM(swish);
+DECL_ATOM(swish_prime);
 DECL_ATOM(negate);
 DECL_ATOM(uniform);
 DECL_ATOM(normal);
@@ -591,43 +595,64 @@ DECL_ATOM(badarg);
 
 DECL_ATOM(r);
 DECL_ATOM(v);
-DECL_ATOM(a);
-DECL_ATOM(c);
+DECL_ATOM(arg);
+DECL_ATOM(typ);
+DECL_ATOM(mem);
 DECL_ATOM(nop);
 DECL_ATOM(jmp);
 DECL_ATOM(jz);
 DECL_ATOM(jnz);
+DECL_ATOM(ld);
+DECL_ATOM(ldm);
+DECL_ATOM(ldx);
+DECL_ATOM(st);
+DECL_ATOM(stm);
+DECL_ATOM(stx);
 DECL_ATOM(ret);
 DECL_ATOM(mov);
 DECL_ATOM(add);
 DECL_ATOM(sub);
+DECL_ATOM(rsub);
 DECL_ATOM(mul);
+DECL_ATOM(sll);
+DECL_ATOM(srl);
+DECL_ATOM(sra);
 DECL_ATOM(neg);
 DECL_ATOM(inv);
-DECL_ATOM(cmplt);
-DECL_ATOM(cmple);
-DECL_ATOM(cmpeq);
-DECL_ATOM(cmpgt);
-DECL_ATOM(cmpge);
-DECL_ATOM(cmpne);
+DECL_ATOM(lt);
+DECL_ATOM(le);
+DECL_ATOM(eq);
+DECL_ATOM(gt);
+DECL_ATOM(ge);
+DECL_ATOM(ne);
 DECL_ATOM(band);
 DECL_ATOM(bor);
 DECL_ATOM(bxor);
 DECL_ATOM(bnot);
 
+DECL_ATOM(vld);
+DECL_ATOM(vldm);
+DECL_ATOM(vldx);
+DECL_ATOM(vst);
+DECL_ATOM(vstm);
+DECL_ATOM(vstx);
 DECL_ATOM(vret);
 DECL_ATOM(vmov);
 DECL_ATOM(vadd);
 DECL_ATOM(vsub);
+DECL_ATOM(vrsub);
 DECL_ATOM(vmul);
+DECL_ATOM(vsll);
+DECL_ATOM(vsrl);
+DECL_ATOM(vsra);
 DECL_ATOM(vneg);
 DECL_ATOM(vinv);
-DECL_ATOM(vcmplt);
-DECL_ATOM(vcmple);
-DECL_ATOM(vcmpeq);
-DECL_ATOM(vcmpgt);
-DECL_ATOM(vcmpge);
-DECL_ATOM(vcmpne);
+DECL_ATOM(vlt);
+DECL_ATOM(vle);
+DECL_ATOM(veq);
+DECL_ATOM(vgt);
+DECL_ATOM(vge);
+DECL_ATOM(vne);
 DECL_ATOM(vband);
 DECL_ATOM(vbor);
 DECL_ATOM(vbxor);
@@ -647,6 +672,21 @@ DECL_ATOM(float8);
 DECL_ATOM(float16);
 DECL_ATOM(float32);
 DECL_ATOM(float64);
+
+DECL_ATOM(u8);
+DECL_ATOM(u16);
+DECL_ATOM(u32);
+DECL_ATOM(u64);
+DECL_ATOM(u128);
+DECL_ATOM(i8);
+DECL_ATOM(i16);
+DECL_ATOM(i32);
+DECL_ATOM(i64);
+DECL_ATOM(i128);
+DECL_ATOM(f8);
+DECL_ATOM(f16);
+DECL_ATOM(f32);
+DECL_ATOM(f64);
 
 static size_t element_size(matrix_type_t type)
 {
@@ -736,6 +776,7 @@ static void write_float64(matrix_type_t type, byte_t* ptr, float64_t v)
     (write_float64_func[type])(ptr, v);
 }
 
+#if 0
 static int64_t read_int64(matrix_type_t type, byte_t* ptr)
 {
     return (*read_int64_func[type])(ptr);
@@ -750,49 +791,205 @@ static float64_t read_float64(matrix_type_t type, byte_t* ptr)
 {
     return (*read_float64_func[type])(ptr);
 }
+#endif
+
+// convert a scalar int,float ...
+static ERL_NIF_TERM make_scalar_elem(ErlNifEnv* env, matrix_type_t type, byte_t* ptr)
+{
+    switch(type) {
+    case UINT8:   return enif_make_uint(env, *((uint8_t*) ptr));
+    case UINT16:  return enif_make_uint(env, *((uint16_t*) ptr));
+    case UINT32:  return enif_make_ulong(env, *((uint32_t*) ptr));
+    case UINT64:  return enif_make_uint64(env, *((uint64_t*) ptr));
+    case UINT128: {
+	ErlNifBignum b;
+	size_t n = 16 / sizeof(ErlNifBigDigit);
+	memcpy(b.ds, ptr, 16);
+	b.size = n;
+	b.sign = 0;
+	b.digits = b.ds;
+	return enif_make_number(env, &b);
+    };
+    case INT8:    return enif_make_int(env, *((int8_t*) ptr));
+    case INT16:   return enif_make_int(env, *((int16_t*) ptr));
+    case INT32:   return enif_make_int(env, *((int32_t*) ptr));
+    case INT64:   return enif_make_int64(env, *((int64_t*) ptr));
+    case INT128: {
+	ErlNifBignum b;
+	size_t n = 16 / sizeof(ErlNifBigDigit);
+	memcpy(b.ds, ptr, 16);
+	b.size = n;
+	b.sign = (b.ds[n-1] >> ((sizeof(ErlNifBigDigit) << 3)-1));
+	if (b.sign) { // negate
+	    int i;
+	    int c = 1;
+	    for (i = 0; i < (int)n; i++) {
+		ErlNifBigDigit d = ~b.ds[i];
+		ErlNifBigDigit d1 = d + c;
+		c = (d1 < d);
+		b.ds[i] = d1;
+	    }
+	}
+	b.digits = b.ds;
+	return enif_make_number(env, &b);
+    };
+    case FLOAT8:  return ATOM(notsup);
+    case FLOAT16: return ATOM(notsup);
+    case FLOAT32: return enif_make_double(env, *((float32_t*) ptr));
+    case FLOAT64: return enif_make_double(env, *((float64_t*) ptr));
+    default:
+	return EXCP_BADARG_N(env, 0, "internal error, type unknow");	
+    }
+}
+
+static int get_scalar_elem(ErlNifEnv* env, ERL_NIF_TERM arg,
+			   matrix_type_t type, byte_t* ptr)
+{
+    switch(type) {
+    case UINT8: {
+	unsigned uval;
+	if (!enif_get_uint(env, arg, &uval)) return 0;
+	*((uint8_t*) ptr) = uval;
+	return 1;
+    }
+    case UINT16: {
+	unsigned uval;
+	if (!enif_get_uint(env, arg, &uval)) return 0;
+	*((uint16_t*) ptr) = uval;
+	return 1;
+    }
+    case UINT32: {
+	unsigned uval;	
+	if (!enif_get_uint(env, arg, &uval)) return 0;
+	*((uint32_t*) ptr) = uval;
+	return 1;
+    }
+    case UINT64: {
+	uint64_t uval;
+	if (!enif_get_uint64(env, arg, &uval)) return 0;
+	*((uint64_t*) ptr) = uval;
+	return 1;
+    }
+    case UINT128: {
+	ErlNifBignum b;
+	int i = 0;
+	size_t n = 16 / sizeof(ErlNifBigDigit);	
+	if (!enif_get_number(env, arg, &b)) return 0;
+	while((i < (int)b.size) && (i < (int)n)) {
+	    ((uint64_t*) ptr)[i] = b.digits[i];
+	    i++;
+	}
+	while(i < (int)n) {
+	    ((uint64_t*) ptr)[i] = 0;
+	    i++;
+	}
+	return 1;
+    }
+    case INT8: {
+	int val;
+	if (!enif_get_int(env, arg, &val)) return 0;
+	*((int8_t*) ptr) = val;
+	return 1;
+    }
+    case INT16: {
+	int val;
+	if (!enif_get_int(env, arg, &val)) return 0;
+	*((int16_t*) ptr) = val;
+	return 1;
+    }
+    case INT32: {
+	int val;
+	if (!enif_get_int(env, arg, &val)) return 0;
+	*((int32_t*) ptr) = val;
+	return 1;
+    }
+    case INT64: {
+	int64_t val;
+	if (!enif_get_int64(env, arg, &val)) return 0;
+	*((int64_t*) ptr) = val;
+	return 1;
+    }
+    case FLOAT8: {
+	double val;
+	// accept integer?
+	if (!enif_get_double(env, arg, &val)) return 0;       
+	*((float8_t*) ptr) = val;
+	return 1;
+    }
+    case FLOAT16: {
+	double val;
+	// accept integer?
+	if (!enif_get_double(env, arg, &val)) return 0;
+	*((float16_t*) ptr) = val;
+	return 1;
+    }
+    case FLOAT32: {
+	double val;
+	// accept integer?
+	if (!enif_get_double(env, arg, &val)) return 0;       
+	*((float32_t*) ptr) = val;
+	return 1;
+    }
+    case FLOAT64: {
+	double val;
+	// accept integer?
+	if (!enif_get_double(env, arg, &val)) return 0;       
+	*((float64_t*) ptr) = val;
+	return 1;
+    }
+    case INT128: {
+	ErlNifBignum b;
+	int i = 0;
+	size_t n = 16 / sizeof(ErlNifBigDigit);
+	if (!enif_get_number(env, arg, &b)) return 0;
+	if (b.sign) { // negate
+	    int c = 1;
+	    while((i < (int)b.size) && (i < (int)n)) {
+		ErlNifBigDigit d = ~b.digits[i];
+		ErlNifBigDigit d1 = d + c;
+		c = (d1 < d);
+		((uint64_t*) ptr)[i] = d1;
+		i++;
+	    }
+	    while(i < (int)n) {
+		((uint64_t*) ptr)[i] = -1;
+		i++;
+	    }
+	}
+	else {
+	    while((i < (int)b.size) && (i < (int)n)) {
+		((uint64_t*) ptr)[i] = b.digits[i];
+		i++;
+	    }
+	    while(i < (int)n) {
+		((uint64_t*) ptr)[i] = 0;
+		i++;
+	    }	    
+	}
+	return 1;
+    }	
+    default:
+	return EXCP_BADARG_N(env, 0, "internal error, type unknow");
+    }
+}
 
 // convert to erlang term vector_size=1 (no singletons allowed)
 // or tuple size 2,3,4,8,16
 static ERL_NIF_TERM make_element(ErlNifEnv* env, matrix_type_t type, byte_t* ptr)
 {
     size_t n = get_vector_size(type);
-    matrix_type_t t = get_base_type(type);
+    // matrix_type_t t = get_base_type(type);
     matrix_type_t et = get_scalar_type(type);
     
-    if (n == 1) {
-	switch(t) {
-	case INT:  return enif_make_int64(env, read_int64(et, ptr));
-	case UINT: return enif_make_uint64(env, read_uint64(et, ptr));
-	case FLOAT: return enif_make_double(env, read_float64(et, ptr));
-	default:
-	    return EXCP_BADARG_N(env, 0, "internal error, type unknow");
-	}
-    }
+    if (n == 1)
+	return make_scalar_elem(env, et, ptr);
     else {
 	ERL_NIF_TERM arr[16];
 	size_t step = get_scalar_size(et);
 	int i;
-	switch(t) {
-	case INT:
-	    for (i = 0; i < (int)n; i++) {
-		arr[i]=enif_make_int64(env, read_int64(et, ptr));
-		ptr += step;
-	    }
-	    break;
-	case UINT:
-	    for (i = 0; i < (int)n; i++) {	    
-		arr[i]=enif_make_uint64(env, read_uint64(et, ptr));
-		ptr += step;
-	    }
-	    break;
-	case FLOAT:
-	    for (i = 0; i < (int)n; i++) {	    	    
-		arr[i]=enif_make_double(env, read_float64(et, ptr));
-		ptr += step;
-	    }
-	    break;
-	default:
-	    return EXCP_BADARG_N(env, 0, "internal error, type unknow");
+	for (i = 0; i < (int)n; i++) {
+	    arr[i] = make_scalar_elem(env, et, ptr);
+	    ptr += step;
 	}
 	return enif_make_tuple_from_array(env, arr, n);
     }
@@ -1060,30 +1257,57 @@ float64_t normal_64(rand_alg_t a, float64_t m, float64_t s)
 #define op_bxor(x,y)  ((x)^(y))
 #define op_bor(x,y)   ((x)|(y))
 #define op_band(x,y)  ((x)&(y))
-#define op_bsl(x,y)   ((x)<<(y))
-#define op_bsr(x,y)   ((x)>>(y))
+#define op_sll(x,y)   ((x)<<(y))
+#define op_srl(x,y)   ((x)>>(y))
+#define op_sra(x,y)   ((x)>>(y))
 #define op_eq(x,y)    ((x)==(y))
+#define op_ne(x,y)    ((x)!=(y))
 #define op_lt(x,y)    ((x)<(y))
 #define op_lte(x,y)   ((x)<=(y))
+#define op_gt(x,y)    ((x)>(y))
+#define op_gte(x,y)   ((x)>=(y))
 // scalar version
 #define op_ieq(x,y)    (-((x)==(y)))
+#define op_ine(x,y)    (-((x)!=(y)))
 #define op_ilt(x,y)    (-((x)<(y)))
 #define op_ilte(x,y)   (-((x)<=(y)))
+#define op_igt(x,y)    (-((x)>(y)))
+#define op_igte(x,y)   (-((x)>=(y)))
 
 // <= avoids warning!
 #define op_min(x,y)     ((x)<=(y)?(x):(y))
 #define op_max(x,y)     (((y)<=(x))?(x):(y))
 
+// g(x)
 #define op_sigmoid(x)         (1.0/(1.0 + exp(-(x))))
-#define op_rectifier(x)       op_max(0,(x))
-#define op_sigmoid_prime1(x)  ((x)*(1-(x)))
 
+#define op_sigmoid_diff(x, g) ((g)*(1-(g)))
+
+// g'(x) = g(x)*(1-g(x))
 static inline float64_t op_sigmoid_prime(float64_t x)
 {
-    float64_t z = op_sigmoid(x);
-    return z*(1-z);
+    float64_t g = op_sigmoid(x);
+    return op_sigmoid_diff(0.0, g);
 }
 
+#define op_rectifier(x)       op_max(0,(x))
+
+// s(x) = x*g(x)
+#define op_swish(x)           ((x)*op_sigmoid((x)))
+
+// s'(x) = s(x) + g(x)(1 - s(x))
+static inline float64_t op_swish_prime(float64_t x)
+{
+    float64_t g = op_sigmoid(x);
+    float64_t s = x*g;
+    return s + g*(1 - s);
+}
+
+// use sigmoid in forward pass during learning?
+static inline float64_t op_swish_diff(float64_t x, float64_t g)
+{
+    return g*(1 + x*(1 - g));
+}
 
 int128_t op128_band(int128_t a, int128_t b)
 {
@@ -1109,6 +1333,69 @@ int128_t op128_bnot(int128_t a)
     return r;
 }
 
+// Vänsterskift (shift left logical)
+int128_t op128_sll(int128_t a, int128_t b)
+{
+    int128_t r = {0, 0};
+    unsigned s = b.lo;
+
+    if ((b.hi != 0) || (s >= 128))
+	return r;
+    else if (s == 0)
+	return a;
+    else if (s < 64) {
+        r.lo = a.lo << s;
+        r.hi = (a.hi << s) | (a.lo >> (64 - s));
+    }
+    else
+        r.hi = (a.lo << (s - 64));
+    return r;
+}
+
+// Högerskift (shift right logical)
+int128_t op128_srl(int128_t a, int128_t b)
+{
+    int128_t r = {0, 0};
+    int s = b.lo;
+    
+    if ((b.hi != 0) || (s >= 128))
+	return r;
+    else if (s == 0)
+	return a;
+    else if (s < 64) {
+        r.lo = (a.lo >> s) | (((uint64_t)a.hi) << (64 - s));
+        r.hi = ((uint64_t)a.hi) >> s;
+    }
+    else
+        r.lo = ((uint64_t)a.hi) >> (s - 64);
+    return r;
+}
+
+// Aritmetiskt högerskift (shift right arithmetic)
+int128_t op128_sra(int128_t a, int128_t b)
+{
+    int128_t r = {0, 0};
+    int s = b.lo;
+
+    if ((b.hi != 0) || (s >= 128)) {
+        r.lo = (a.hi < 0) ? UINT64_MAX : 0;
+        r.hi = (a.hi < 0) ? -1 : 0;
+        return r;
+    }
+    else if (s == 0)
+	return a;
+    else if (s < 64) {
+        r.lo = (a.lo >> s) | (((uint64_t)a.hi) << (64 - s));
+        r.hi = a.hi >> s;
+    }
+    else {
+        r.lo = (uint64_t)(a.hi >> (s - 64));
+        r.hi = a.hi >> 63; // -1 för negativa, 0 för icke-negativa
+    }
+    return r;
+}
+
+
 ///////////////////////////////////////////////////////////////////////////////
 //  operations
 ///////////////////////////////////////////////////////////////////////////////
@@ -1124,7 +1411,9 @@ int128_t op128_bnot(int128_t a)
 #include "matrix_kmultiply.i"
 #include "matrix_kmultiply_t.i"
 #include "matrix_sigmoid.i"
-#include "matrix_sigmoid_prime1.i"
+#include "matrix_sigmoid_prime.i"
+#include "matrix_swish.i"
+#include "matrix_swish_prime.i"
 #include "matrix_rectifier.i"
 
 // SIMD versions
@@ -1147,9 +1436,14 @@ static float64_t sigmoid_prime_float64(float64_t a)
     return op_sigmoid_prime(a);
 }
 
-static float64_t sigmoid_prime1_float64(float64_t a)
+static float64_t swish_float64(float64_t a)
 {
-    return a*(1.0-a);
+    return op_swish(a);
+}
+
+static float64_t swish_prime_float64(float64_t a)
+{
+    return op_swish_prime(a);
 }
 
 static float64_t softplus_float64(float64_t a)
@@ -1169,17 +1463,17 @@ static float64_t relu_float64(float64_t a)
 
 static float64_t relu_prime_float64(float64_t a)
 {
-    return (a>0.0)? 1.0 : 0.0;
+    return (a>=0.0)? 1.0 : 0.0;
 }
 
 static float64_t leaky_relu_float64(float64_t a)
 {
-    return (a>0.0)?a:0.1*a;
+    return op_max(0.1*a,a);
 }
 
 static float64_t leaky_relu_prime_float64(float64_t a)
 {
-    return (a>0.0)?1.0:0.1;
+    return (a>=0.0)?1.0:0.01;
 }
 
 static float64_t exp_float64(float64_t a)
@@ -1196,11 +1490,6 @@ static float64_t tanh_prime_float64(float64_t a)
 {
     double th = tanh(a);
     return 1.0-th*th;
-}
-
-static float64_t tanh_prime1_float64(float64_t a)
-{
-    return 1.0-a*a;
 }
 
 static float64_t negate_float64(float64_t a)
@@ -1259,7 +1548,6 @@ static float64_t (*unaryop_float64[NUM_UNARYOP])(float64_t) = {
     [NEGATE] = negate_float64,
     [SIGMOID] = sigmoid_float64,
     [SIGMOID_PRIME] = sigmoid_prime_float64,
-    [SIGMOID_PRIME1] = sigmoid_prime1_float64,
     [SOFTPLUS] = softplus_float64,
     [SOFTPLUS_PRIME] = softplus_prime_float64,
     [RELU] = relu_float64,
@@ -1268,7 +1556,8 @@ static float64_t (*unaryop_float64[NUM_UNARYOP])(float64_t) = {
     [LEAKY_RELU_PRIME] = leaky_relu_prime_float64,
     [TANH] = tanh_float64,
     [TANH_PRIME] = tanh_prime_float64,
-    [TANH_PRIME1] = tanh_prime1_float64,
+    [SWISH] = swish_float64,
+    [SWISH_PRIME] = swish_prime_float64,    
     [EXP] = exp_float64,
     [UNIFORM] = uniform_float64,
     [NORMAL] = normal_float64,
@@ -1288,9 +1577,14 @@ static int64_t sigmoid_prime_int64(int64_t a)
     return op_sigmoid_prime(a);
 }
 
-static int64_t sigmoid_prime1_int64(int64_t a)
+static int64_t swish_int64(int64_t a)
 {
-    return a*(1-a);
+    return op_swish(a);
+}
+
+static int64_t swish_prime_int64(int64_t a)
+{
+    return op_swish_prime(a);
 }
 
 static int64_t softplus_int64(int64_t a)
@@ -1310,17 +1604,17 @@ static int64_t relu_int64(int64_t a)
 
 static int64_t relu_prime_int64(int64_t a)
 {
-    return (a>0)? 1 : 0;
+    return (a>=0)? 1 : 0;
 }
 
 static int64_t leaky_relu_int64(int64_t a)
 {
-    return (a>0)? a : 0.1*a;
+    return op_max(0.1*a,a);
 }
 
 static int64_t leaky_relu_prime_int64(int64_t a)
 {
-    return (a>0)?1:0;
+    return (a>=0)?1:0;
 }
 
 static int64_t exp_int64(int64_t a)
@@ -1337,11 +1631,6 @@ static int64_t tanh_prime_int64(int64_t a)
 {
     double th = tanh(a);
     return 1.0-th*th;
-}
-
-static int64_t tanh_prime1_int64(int64_t a)
-{
-    return 1.0-a*a;
 }
 
 static int64_t negate_int64(int64_t a)
@@ -1416,7 +1705,6 @@ static int64_t (*unaryop_int64[NUM_UNARYOP])(int64_t) = {
     [NEGATE] = negate_int64,
     [SIGMOID] = sigmoid_int64,
     [SIGMOID_PRIME] = sigmoid_prime_int64,
-    [SIGMOID_PRIME1] = sigmoid_prime1_int64,
     [SOFTPLUS] = softplus_int64,
     [SOFTPLUS_PRIME] = softplus_prime_int64,
     [RELU] = relu_int64,
@@ -1425,7 +1713,8 @@ static int64_t (*unaryop_int64[NUM_UNARYOP])(int64_t) = {
     [LEAKY_RELU_PRIME] = leaky_relu_prime_int64,
     [TANH] = tanh_int64,
     [TANH_PRIME] = tanh_prime_int64,
-    [TANH_PRIME1] = tanh_prime1_int64,
+    [SWISH] = swish_int64,
+    [SWISH_PRIME] = swish_prime_int64,
     [EXP] = exp_int64,
     [UNIFORM] = uniform_int64,
     [NORMAL] = normal_int64,
@@ -1484,216 +1773,6 @@ static void ev_binary(binary_op_t* opv,matrix_type_t type,
 	}
     }
 }
-
-// splat data into dst vector
-#if 0
-static void set_const(matrix_type_t t, uint8_t* data, scalar_t* dst)
-{
-    switch(t) {
-    case INT8:  memcpy(&dst->i8, data, sizeof(dst->i8)); break;
-    case INT16: memcpy(&dst->i16, data, sizeof(dst->i16)); break;
-    case INT32: memcpy(&dst->i32, data, sizeof(dst->i32)); break;
-    case INT64: memcpy(&dst->i64, data, sizeof(dst->i64)); break;
-    case INT128: memcpy(&dst->i128, data, sizeof(dst->i128)); break;
-    case UINT8: memcpy(&dst->u8, data, sizeof(dst->u8)); break;
-    case UINT16: memcpy(&dst->u16, data, sizeof(dst->u16)); break;
-    case UINT32: memcpy(&dst->u32, data, sizeof(dst->u32)); break;
-    case UINT64: memcpy(&dst->u64, data, sizeof(dst->u64)); break;
-    case UINT128: memcpy(&dst->u128, data, sizeof(dst->u128)); break;
-
-    case FLOAT8: memcpy(&dst->f8, data, sizeof(dst->f8)); break;	
-    case FLOAT16: memcpy(&dst->f16, data, sizeof(dst->f16)); break;
-    case FLOAT32: memcpy(&dst->f32, data, sizeof(dst->f32)); break;
-    case FLOAT64: memcpy(&dst->f64, data, sizeof(dst->f64)); break;
-    default: break;
-    }
-}
-#endif
-
-static void eval_prog(instr_t* prog, int argc, scalar_t argv[], scalar_t* dst)
-{
-    UNUSED(argc);
-    UNUSED(argv);    
-    scalar_t r[16];
-    scalar_t ack;
-    matrix_type_t t;
-    unsigned i;
-    int ri, rj, rd;
-    int pc = 0;
-next:
-    i = prog[pc].op;
-    t = prog[pc].type;
-    ri = prog[pc].ri;
-    rj = prog[pc].rj;
-    rd = prog[pc].rd;
-
-    switch(i & 0x7f) {
-    case OP_NOP: break;
-    case OP_VMOV: ack = r[ri]; break;
-    case OP_VNEG:  (*fun_neg_ops[t])(&r[ri],&ack); break;
-    case OP_VBNOT: (*fun_bnot_ops[t])(&r[ri],&ack); break;
-    case OP_VINV:  (*fun_reciprocal_ops[t])(&r[ri],&ack); break;
-    case OP_VRET:  *dst = r[ri]; return;
-	
-    case OP_VADD: (*fun_add_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VSUB: (*fun_sub_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VMUL: (*fun_times_ops[t])(&r[ri],&r[rj],&ack); break;
-
-    case OP_VCMPLT:  (*fun_lt_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VCMPLE: (*fun_lte_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VCMPEQ:  (*fun_eq_ops[t])(&r[ri],&r[rj],&ack); break;
-
-    case OP_VBAND: (*fun_band_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VBOR:  (*fun_bor_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VBXOR: (*fun_bxor_ops[t])(&r[ri],&r[rj],&ack); break;
-    default: break;
-    }
-    r[rd] = ack;
-    pc++;
-    goto next;
-}
-
-#ifdef USE_VECTOR
-
-// splat data into dst vector
-#if 0
-static void set_vconst(matrix_type_t t, uint8_t* data, vscalar_t* dst)
-{
-    switch(t) {
-    case INT8: {
-	int8_t iv;
-	memcpy(&iv, data, sizeof(iv));
-	vint8_t v = vint8_t_const(iv);
-	dst->vi8 = v;
-	break;
-    }
-    case INT16: {
-	int16_t iv;
-	memcpy(&iv, data, sizeof(iv));
-	vint16_t v = vint16_t_const(iv);
-	dst->vi16 = v;
-	break;
-    }
-    case INT32: {
-	int32_t iv;	
-	memcpy(&iv, data, sizeof(iv));
-	vint32_t v = vint32_t_const(iv);
-	dst->vi32 = v;
-	break;
-    }
-    case INT64: {
-	int64_t iv;	
-	memcpy(&iv, data, sizeof(iv));
-	vint64_t v = vint64_t_const(iv);
-	dst->vi64 = v;
-	break;
-    }
-    case UINT8: {
-	uint8_t uv;	
-	memcpy(&uv, data, sizeof(uv));
-	vuint8_t v = vuint8_t_const(uv);
-	dst->vu8 = v;
-	break;
-    }
-    case UINT16: {
-	uint16_t uv;
-	memcpy(&uv, data, sizeof(uv));	
-	vuint16_t v = vuint16_t_const(uv);
-	dst->vu16 = v;
-	break;
-    }
-    case UINT32: {
-	uint32_t uv;
-	memcpy(&uv, data, sizeof(uv));	
-	vuint32_t v = vuint32_t_const(uv);
-	dst->vu32 = v;
-	break;
-    }
-    case UINT64: {
-	uint64_t uv;
-	memcpy(&uv, data, sizeof(uv));	
-	vuint64_t v = vuint64_t_const(uv);
-	dst->vu64 = v;
-	break;
-    }
-    case FLOAT8: {
-	float8_t fv;
-	memcpy(&fv, data, sizeof(fv));
-	vfloat8_t v = vfloat8_t_const(fv);
-	dst->vf8 = v;
-	break;
-    }		
-    case FLOAT16: {
-	float16_t fv;	
-	memcpy(&fv, data, sizeof(fv));
-	vfloat16_t v = vfloat16_t_const(fv);
-	dst->vf16 = v;
-	break;
-    }	
-    case FLOAT32: {
-	float32_t fv;
-	memcpy(&fv, data, sizeof(fv));
-	vfloat32_t v = vfloat32_t_const(fv);
-	dst->vf32 = v;
-	break;
-    }
-    case FLOAT64: {
-	float64_t fv;
-	memcpy(&fv, data, sizeof(fv));
-	vfloat64_t v = vfloat64_t_const(fv);
-	dst->vf64 = v; 
-	break;
-    }
-    default:
-	break;
-    }
-}
-#endif
-
-static void eval_vprog(instr_t* prog, int argc, vector_t* argv[], vector_t* dst)
-{
-    UNUSED(argc);
-    UNUSED(argv);
-    vscalar_t r[16];
-    vscalar_t ack;
-    matrix_type_t t;
-    unsigned i;
-    int ri, rj, rd;
-    int pc = 0;
-next:
-    i = prog[pc].op;
-    t = prog[pc].type;
-    ri = prog[pc].ri;
-    rj = prog[pc].rj;
-    rd = prog[pc].rd;
-
-    switch(i & 0x7f) {
-    case OP_MOV: ack = r[ri]; break;
-    case OP_VNEG:  (*vfun_neg_ops[t])(&r[ri],&ack); break;
-    case OP_VBNOT: (*vfun_bnot_ops[t])(&r[ri],&ack); break;
-    case OP_VINV:  (*vfun_reciprocal_ops[t])(&r[ri],&ack); break;
-    case OP_VRET:  *dst = r[ri].vi8; return;
-	
-    case OP_VADD: (*vfun_add_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VSUB: (*vfun_sub_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VMUL: (*vfun_times_ops[t])(&r[ri],&r[rj],&ack); break;
-
-    case OP_VCMPLT:  (*vfun_lt_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VCMPLE: (*vfun_lte_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VCMPEQ:  (*vfun_eq_ops[t])(&r[ri],&r[rj],&ack); break;
-
-    case OP_VBAND: (*vfun_band_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VBOR:  (*vfun_bor_ops[t])(&r[ri],&r[rj],&ack); break;
-    case OP_VBXOR: (*vfun_bxor_ops[t])(&r[ri],&r[rj],&ack); break;
-    default: break;
-    }
-    r[rd] = ack;
-    pc++;
-    goto next;
-}
-
-#endif
-
 
 
 static void apply1(unary_operation_t func,
@@ -1757,26 +1836,35 @@ static void eval1(instr_t* prog,
 		  matrix_type_t ct, byte_t* cp, int cu, int cv,
 		  size_t n, size_t m)
 {
-    /*
+    uint8_t mem[MEM_SIZE];
+    matrix_type_t typ[16];
+    void* arg[16];
+
+#ifdef DEBUG_MAJOR
     enif_fprintf(stderr, "eval1:n=%ld,m=%ld,at=%x,ct=%x\r\n",
 		 n,m,at,ct);
     enif_fprintf(stderr, "  au=%d, av=%d\n", au, av);
     enif_fprintf(stderr, "  cu=%d, cv=%d\n", cu, cv);
-    */
+#endif
+    memset(arg, 0, 16*sizeof(void*));
     
     if (is_float(ct)) {
 	float64_t (*read_af)(byte_t*) = read_float64_func[at];
 	void (*write_cf)(byte_t*, float64_t) = write_float64_func[ct];
+	typ[0] = FLOAT64;
+	typ[1] = FLOAT64;
 	while(n--) {
 	    byte_t* ap1 = ap;
 	    byte_t* cp1 = cp;    
 	    size_t m1 = m;
 	    while(m1--) {
-		scalar_t argv[1];
-		scalar_t res;
-		argv[0].f64 = read_af(ap1);
-		eval_prog(prog,1,argv,&res);
-		write_cf(cp1, res.i64);
+		float64_t ival;
+		float64_t oval;
+		ival = read_af(ap1);
+		arg[0] = &ival;
+		arg[1] = &oval;
+		eval_prog(prog, FALSE, arg, typ, mem);
+		write_cf(cp1, oval);
 		ap1 += av;
 		cp1 += cv;
 	    }
@@ -1786,17 +1874,21 @@ static void eval1(instr_t* prog,
     }
     else {
 	int64_t (*read_af)(byte_t*) = read_int64_func[at];
-	void (*write_cf)(byte_t*, int64_t) = write_int64_func[ct];	
+	void (*write_cf)(byte_t*, int64_t) = write_int64_func[ct];
+	typ[0] = INT64;
+	typ[1] = INT64;
 	while(n--) {
 	    byte_t* ap1 = ap;
 	    byte_t* cp1 = cp;    
 	    size_t m1 = m;
 	    while(m1--) {
-		scalar_t argv[1];
-		scalar_t res;
-		argv[0].i64 = read_af(ap1);
-		eval_prog(prog,1,argv,&res);
-		write_cf(cp1, res.i64);
+		int64_t ival;
+		int64_t oval;
+		ival = read_af(ap1);
+		arg[0] = &ival;
+		arg[1] = &oval;
+		eval_prog(prog, FALSE, arg, typ, mem);
+		write_cf(cp1, oval);
 		ap1 += av;
 		cp1 += cv;
 	    }
@@ -2006,16 +2098,24 @@ static void eval_prog_unary(instr_t* prog, matrix_type_t type,
 			    size_t n, size_t m)
 {
     // matrix_type_t t = get_scalar_type(type);
-    size_t k = get_vector_size(type);
+    uint8_t mem[MEM_SIZE];    
 #ifdef USE_VECTOR
     size_t kk = components_per_vector_t(type);
 #endif
-    
+    size_t k = get_vector_size(type);
+    // scalar_t data[16];
+    matrix_type_t typ[16];
+    void* arg[16];
+
+    memset(arg, 0, 16*sizeof(void*));
+
     if (k > 1) {
 	m *= k;
 	av /= k;
 	cv /= k;
     }
+    typ[0] = get_scalar_type(type);
+    typ[1] = get_scalar_type(type);
     
     while(n--) {
 	byte_t* ap1 = ap;
@@ -2024,23 +2124,19 @@ static void eval_prog_unary(instr_t* prog, matrix_type_t type,
 #ifdef USE_VECTOR
 	if (use_vector) {
 	    while(m1 >= kk) {
-		vector_t* argv[2];
-		argv[0] = (vector_t*) ap1;
-		eval_vprog(prog, 1, argv, (vector_t*)cp1);
+		arg[0] = ap1;
+		arg[1] = cp1;
+		eval_prog(prog, TRUE, arg, typ, mem);
 		ap1 += sizeof(vector_t);
 		cp1 += sizeof(vector_t);
 		m1  -= kk;
 	    }
 	}
-#endif	
-	while(m1--) {	    
-	    scalar_t argv[1];
-	    scalar_t res;
-
-	    memcpy(argv[0].data, ap1, av);
-	    eval_prog(prog, 1, argv, &res);
-	    memcpy(cp1, res.data, cv);
-	    
+#endif
+	while(m1--) {
+	    arg[0] = ap1;
+	    arg[1] = cp1;
+	    eval_prog(prog, FALSE, arg, typ, mem);
 	    ap1 += av;
 	    cp1 += cv;
 	}
@@ -2056,11 +2152,15 @@ static void eval_prog_binary(instr_t* prog, matrix_type_t type,
 			     byte_t* cp, int cu, int cv,
 			     size_t n, size_t m)
 {
-    // matrix_type_t t = get_scalar_type(type);
-    size_t k = get_vector_size(type);
-#ifdef USE_VECTOR        
-    size_t kk = components_per_vector_t(type);
+    uint8_t mem[MEM_SIZE];
+#ifdef USE_VECTOR
+    size_t kk = components_per_vector_t(type);    
 #endif
+    size_t k = get_vector_size(type);
+    matrix_type_t typ[16];
+    void* arg[16];        
+
+    memset(arg, 0, 16*sizeof(void*));
     
     if (k > 1) {
 	m *= k;
@@ -2068,6 +2168,9 @@ static void eval_prog_binary(instr_t* prog, matrix_type_t type,
 	bv /= k;
 	cv /= k;
     }
+    typ[0] = get_scalar_type(type);
+    typ[1] = get_scalar_type(type);
+    typ[2] = get_scalar_type(type);
     
     while(n--) {
 	byte_t* ap1 = ap;
@@ -2077,10 +2180,10 @@ static void eval_prog_binary(instr_t* prog, matrix_type_t type,
 #ifdef USE_VECTOR
 	if (use_vector) {
 	    while(m1 >= kk) {
-		vector_t* argv[2];
-		argv[0] = (vector_t*) ap1;
-		argv[1] = (vector_t*) bp1;
-		eval_vprog(prog, 2, argv, (vector_t*)cp1);
+		arg[0] = ap1;
+		arg[1] = bp1;
+		arg[2] = cp1;
+		eval_prog(prog, TRUE, arg, typ, mem);
 		ap1 += sizeof(vector_t);
 		bp1 += sizeof(vector_t);
 		cp1 += sizeof(vector_t);
@@ -2089,12 +2192,10 @@ static void eval_prog_binary(instr_t* prog, matrix_type_t type,
 	}
 #endif	
 	while(m1--) {
-	    scalar_t argv[2];
-	    scalar_t res;
-	    memcpy(argv[0].data, ap1, av);
-	    memcpy(argv[1].data, bp1, bv);
-	    eval_prog(prog, 2, argv, &res);
-	    memcpy(cp1, res.data, cv);
+	    arg[0] = ap1;
+	    arg[1] = bp1;
+	    arg[2] = cp1;
+	    eval_prog(prog, FALSE, arg, typ, mem);
 	    ap1 += av;
 	    bp1 += bv;
 	    cp1 += cv;
@@ -2180,16 +2281,16 @@ static void mt_binary_eval(binary_op_t* opv, matrix_type_t type,
 			   byte_t* cp, int cu, int cv,
 			   size_t n, size_t m)
 {
-//    matrix_type_t t = get_scalar_type(type);
-//    binary_op_t op = opv[t];
-//    size_t k = get_vector_size(type);
-/*
+    // size_t k = get_vector_size(type);
+    // matrix_type_t t = get_scalar_type(type);
+    // binary_op_t op = opv[t];    
+#ifdef DEBUG_MAJOR    
     enif_fprintf(stderr, "mt_binary_eval:n=%ld,m=%ld,type=%x\r\n",
 		 n,m,type);
     enif_fprintf(stderr, "  au=%d, av=%d\n", au, av);
     enif_fprintf(stderr, "  bu=%d, bv=%d\n", bu, bv);
     enif_fprintf(stderr, "  cu=%d, cv=%d\n", cu, cv);
-*/
+#endif
 /*
     if (k > 1) {
 	m *= k;
@@ -2226,18 +2327,18 @@ static void mtv_binary_eval(binary_vop_t* vopv, binary_op_t* opv,
 			    size_t n, size_t m)
 {
     matrix_type_t t = get_scalar_type(type);
-    size_t k = get_vector_size(type);    
+    size_t k = get_vector_size(type);
     binary_vop_t vop = vopv[t];
     binary_op_t op = opv[t];
     size_t kk = components_per_vector_t(type);
-    /*
+
+#ifdef DEBUG_MAJOR
     enif_fprintf(stderr, "mtv_binary_eval:n=%ld,m=%ld,k=%ld,kk=%ld,type=%x\r\n",
 		 n,m,k,kk,type);
     enif_fprintf(stderr, "  au=%d, av=%d\n", au, av);
     enif_fprintf(stderr, "  bu=%d, bv=%d\n", bu, bv);
     enif_fprintf(stderr, "  cu=%d, cv=%d\n", cu, cv);
-    */
-    
+#endif
     if (k > 1) {
 	m *= k;
 	av /= k;
@@ -2281,13 +2382,13 @@ static void apply2(binary_operation_t func,
     matrix_type_t t = combine_type(at, bt);
     size_t k = get_vector_size(at);
 
-    /*
+#ifdef DEBUG_MAJOR    
     enif_fprintf(stderr, "apply2:n=%ld,m=%ld,k=%ld,at=%x,bt=%x,ct=%x\r\n",
 		 n,m,k,at,bt,ct);
     enif_fprintf(stderr, "  au=%d, av=%d\n", au, av);
     enif_fprintf(stderr, "  bu=%d, bv=%d\n", bu, bv);
     enif_fprintf(stderr, "  cu=%d, cv=%d\n", cu, cv);
-    */
+#endif
     
     if (((get_vector_size(bt)) != k) ||
 	((get_vector_size(ct)) != k))
@@ -2301,6 +2402,13 @@ static void apply2(binary_operation_t func,
 	bv /= k;
 	cv /= k;
     }
+#ifdef DEBUG_MAJOR
+    enif_fprintf(stderr, "apply2':n=%ld,m=%ld,k=%ld,at=%x,bt=%x,ct=%x\r\n",
+		 n,m,k,at,bt,ct);
+    enif_fprintf(stderr, "  au=%d, av=%d\n", au, av);
+    enif_fprintf(stderr, "  bu=%d, bv=%d\n", bu, bv);
+    enif_fprintf(stderr, "  cu=%d, cv=%d\n", cu, cv);
+#endif
     
     if (is_float(t)) {
 	float64_t (*read_af)(byte_t*) = read_float64_func[at];
@@ -2359,32 +2467,41 @@ static void eval2(instr_t* prog,
 		   size_t n, size_t m)
 {
     matrix_type_t t = combine_type(at, bt);
-
-    /*
+    uint8_t mem[MEM_SIZE];
+    matrix_type_t typ[16];    
+    void* arg[16];
+    
+#ifdef DEBUG_MAJOR
     enif_fprintf(stderr, "eval2:n=%ld,m=%ld,at=%x,bt=%x,ct=%x\r\n",
 		 n,m,at,bt,ct);
     enif_fprintf(stderr, "  au=%d, av=%d\n", au, av);
     enif_fprintf(stderr, "  bu=%d, bv=%d\n", bu, bv);
     enif_fprintf(stderr, "  cu=%d, cv=%d\n", cu, cv);
-    */
+#endif
+    memset(arg, 0, 16*sizeof(void*));
     
     if (is_float(t)) {
 	float64_t (*read_af)(byte_t*) = read_float64_func[at];
 	float64_t (*read_bf)(byte_t*) = read_float64_func[bt];
 	void (*write_cf)(byte_t*, float64_t) = write_float64_func[ct];
+	typ[0] = FLOAT64;
+	typ[1] = FLOAT64;
+	typ[2] = FLOAT64;
 	while(n--) {
 	    byte_t* ap1 = ap;
 	    byte_t* bp1 = bp;
 	    byte_t* cp1 = cp;
 	    size_t m1 = m;
 	    while(m1--) {
-		scalar_t argv[2];
-		scalar_t res;
-
-		argv[0].f64 = read_af(ap1);
-		argv[1].f64 = read_bf(bp1);
-		eval_prog(prog, 2, argv, &res);
-		write_cf(cp1, res.f64);
+		float64_t a, b, c;
+		a = read_af(ap1);
+		b = read_bf(bp1);
+		arg[0] = &a;
+		arg[1] = &b;
+		arg[2] = &c;
+		// prog MUST be a f64 program in this case
+		eval_prog(prog, FALSE, arg, typ, mem);
+		write_cf(cp1, c);
 		ap1 += av;
 		bp1 += bv;
 		cp1 += cv;
@@ -2398,19 +2515,24 @@ static void eval2(instr_t* prog,
 	int64_t (*read_af)(byte_t*) = read_int64_func[at];
 	int64_t (*read_bf)(byte_t*) = read_int64_func[bt];
 	void (*write_cf)(byte_t*, int64_t) = write_int64_func[ct];
+	typ[0] = INT64;
+	typ[1] = INT64;
+	typ[2] = INT64;
 	while(n--) {
 	    byte_t* ap1 = ap;
 	    byte_t* bp1 = bp;
 	    byte_t* cp1 = cp;
 	    size_t m1 = m;
 	    while(m1--) {
-		scalar_t argv[2];
-		scalar_t res;
-
-		argv[0].i64 = read_af(ap1);
-		argv[1].i64 = read_bf(bp1);
-		eval_prog(prog, 2, argv, &res);
-		write_cf(cp1, res.i64);
+		int64_t a, b, c;
+		a = read_af(ap1);
+		b = read_bf(bp1);
+		arg[0] = &a;
+		arg[1] = &b;
+		arg[2] = &c;
+                // prog MUST be a i64 program in this case
+		eval_prog(prog, FALSE, arg, typ, mem);
+		write_cf(cp1, c);
 		cp1 += cv;
 	    }
 	}
@@ -2682,7 +2804,7 @@ static void mop_lt(bool_t use_vector,
 	else
 #endif
 	{
-	    mt_binary_eval(fun_eq_ops, at,
+	    mt_binary_eval(fun_lt_ops, at,
 			   ap, au, av, bp, bu, bv, cp, cu, cv, n, m);	    
 	}
     }
@@ -2711,7 +2833,7 @@ static void mop_lte(bool_t use_vector,
 	else
 #endif
 	{
-	    mt_binary_eval(fun_lt_ops, at,
+	    mt_binary_eval(fun_lte_ops, at,
 			   ap, au, av, bp, bu, bv, cp, cu, cv, n, m);
 	}
     }
@@ -3068,6 +3190,7 @@ static void mop_eval2(bool_t use_vector,
 	}
     }
     else {
+	// the prog must be f64 / i64
 	eval2((instr_t*)prog, at, ap, au, av, bt, bp, bu, bv,
 	      ct, cp, cu, cv, n, m);
     }
@@ -3446,20 +3569,54 @@ static void sigmoid(matrix_type_t at, byte_t* ap, int au, int av,
     }
 }
 
-static void sigmoid_prime1(matrix_type_t at, byte_t* ap, int au, int av,
+static void sigmoid_prime(matrix_type_t at, byte_t* ap, int au, int av,
 			   matrix_type_t ct, byte_t* cp, int cu, int cv,
 			   size_t n, size_t m)
 {
     if (at == ct) {
-	// (*mt_sigmoid_prime1_funcs[at])(ap, au, av, cp, cu, cv, n, m);
-	mt_unary_eval(fun_sigmoid_prime1_ops, at,
+	mt_unary_eval(fun_sigmoid_prime_ops, at,
 		      ap, au, av, cp, cu, cv, n, m);
 
     }
     else {
-	apply1(SIGMOID_PRIME1, at, ap, au, av, ct, cp, cu, av, n, m);
+	apply1(SIGMOID_PRIME, at, ap, au, av, ct, cp, cu, av, n, m);
     }
 }
+
+
+///////////////////////////////////////////////////////////////////////////////
+// swish
+///////////////////////////////////////////////////////////////////////////////
+
+
+static void swish(matrix_type_t at, byte_t* ap, int au, int av,
+		  matrix_type_t ct, byte_t* cp, int cu, int cv,
+		  size_t n, size_t m)
+{
+    if (at == ct) {
+	// (*mt_sigmoid_funcs[at])(ap, au, av, cp, cu, cv, n, m);
+	mt_unary_eval(fun_swish_ops, at,
+		      ap, au, av, cp, cu, cv, n, m);	    	
+    }
+    else {
+	apply1(SWISH, at, ap, au, av, ct, cp, cu, cv, n, m);
+    }
+}
+
+static void swish_prime(matrix_type_t at, byte_t* ap, int au, int av,
+			matrix_type_t ct, byte_t* cp, int cu, int cv,
+			size_t n, size_t m)
+{
+    if (at == ct) {
+	mt_unary_eval(fun_swish_prime_ops, at,
+		      ap, au, av, cp, cu, cv, n, m);
+
+    }
+    else {
+	apply1(SWISH_PRIME, at, ap, au, av, ct, cp, cu, av, n, m);
+    }
+}
+
 
 ///////////////////////////////////////////////////////////////////////////////
 // rectifier
@@ -3492,7 +3649,7 @@ static void multiply(
 {
     // all types must be component types! 
     if ((at == bt) && (bt == ct)) {
-#ifdef DEBUG
+#ifdef DEBUG_MAJOR
     enif_fprintf(stderr, "multiply: use_vector=%d\r\n", use_vector);
     enif_fprintf(stderr, "at=%d,au=%d,av=%d,an=%ld,am=%ld\r\n", at,au,av,an,am);
     enif_fprintf(stderr, "bt=%d,bu=%d,bv=%d,bn=%ld,bm=%ld\r\n", bt,bu,bv,bn,bm);
@@ -4195,7 +4352,7 @@ matrix_t* alloc_matrix_resource(size_t n, size_t m,
 	size_t c_stride = (size_of_array(type,n)+align-1) & ~(align-1);
 	size_t c_size   = m*c_stride;
 	size_t size     = op_max(r_size, c_size);
-#ifdef DEBUG
+#ifdef DEBUG_MAJOR
 	enif_fprintf(stderr, "n=%ld\n",  n);
 	enif_fprintf(stderr, "m=%ld\n",  m);
 	enif_fprintf(stderr, "align=%ld\n",  align);
@@ -4311,8 +4468,8 @@ static void print_hex(FILE* f, byte_t* ptr, size_t len)
 static int get_scalar(ErlNifEnv* env, ERL_NIF_TERM arg,
 		      matrix_type_t type, byte_t* sp)
 {
-    double dv;
-    ErlNifSInt64 iv;
+    // double dv;
+    // ErlNifSInt64 iv;
     int i;
     size_t n = get_vector_size(type);
     size_t step = get_scalar_size(type);
@@ -4326,11 +4483,7 @@ static int get_scalar(ErlNifEnv* env, ERL_NIF_TERM arg,
 	// fill rep=8:
 	//   | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 	rep = m;
-	if (enif_get_double(env, arg, &dv))
-	    write_float64(type, sp0, dv);
-	else if (enif_get_int64(env, arg, &iv))
-	    write_int64(type, sp0, iv);
-	else
+	if (!get_scalar_elem(env, arg, type, sp))
 	    return 0;
 	sp += step;
     }
@@ -4342,16 +4495,10 @@ static int get_scalar(ErlNifEnv* env, ERL_NIF_TERM arg,
 	// example: value = 1000.0, n = 2
 	// int16x2, VSIZE=16
 	//   |{1000,1000}|{1000,1000}|{1000,1000}|{1000,1000}|
-	// fill rep=8 | 
-	if (enif_get_double(env, arg, &dv)) {	    
+	// fill rep=8 |
+	if (get_scalar_elem(env, arg, type, sp)) {
 	    rep = op_max(VSIZE/step, n);
-	    write_float64(type, sp0, dv);
 	    sp += step;	    
-	}
-	else if (enif_get_int64(env, arg, &iv)) {
-	    rep = op_max(VSIZE / step, n);
-	    write_int64(type, sp0, iv);
-	    sp += step;
 	}
 	else if (enif_get_tuple(env, arg, &arity, &elems) && (arity==(int)n)) {
 	    // example: value = {1000.0,1234.0,5678.0}, n = 3
@@ -4362,11 +4509,7 @@ static int get_scalar(ErlNifEnv* env, ERL_NIF_TERM arg,
 	    // fill rep=8 |
 	    // rep = (2*3 + ((16-2*3) % 16)) / 2  #elements!
 	    for (i = 0; i < (int)n; i++) {
-		if (enif_get_double(env, elems[i], &dv))
-		    write_float64(type, sp, dv);
-		else if (enif_get_int64(env, elems[i], &iv))
-		    write_int64(type, sp, iv);
-		else
+		if (!get_scalar_elem(env, elems[i], type, sp))
 		    return 0;
 		sp += step;
 	    }
@@ -4605,7 +4748,7 @@ static ERL_NIF_TERM make_matrix_t(ErlNifEnv* env,matrix_t* mp,
 			   res);
 }
 
-// new_(N, M, Type, RowMajor, Data)
+// create_(N, M, Type, RowMajor, Data)
 static ERL_NIF_TERM matrix_create(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
     unsigned int n, m, type;
@@ -4632,7 +4775,7 @@ static ERL_NIF_TERM matrix_create(ErlNifEnv* env, int argc, const ERL_NIF_TERM a
     if ((c=create_matrix(env,n,m,rowmajor,type,&res)) == NULL)
 	return enif_make_badarg(env);
     if (binary.size == n*m*element_size(type)) {
-#ifdef DEBUG	
+#ifdef DEBUG_MAJOR
 	enif_fprintf(stderr, "size=%ld, n=%ld, m=%ld, element_size=%ld\r\n",
 		     binary.size, n, m, element_size(type));
 	enif_fprintf(stderr, "c->n_stride=%ld, c->m_stride=%ld, c->k_stride=%ld, c->size=%ld\r\n",
@@ -4725,6 +4868,35 @@ static ERL_NIF_TERM matrix_preferred_vector_width(ErlNifEnv* env, int argc, cons
     return enif_make_int(env, VSIZE / element_size(type));
 }
 
+// Get matrix binary data binary
+// copy data row by row or column by column
+//
+static ERL_NIF_TERM matrix_data(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+    UNUSED(argc);    
+    matrix_t mat[1];
+    matrix_t* a;
+    size_t size;
+    size_t msize;
+    ERL_NIF_TERM bin;
+    unsigned char* dst;
+    unsigned char* src;
+    int i;
+    
+    if (!get_matrix(env, argv[0], &mat[0], &a))
+	return EXCP_BADARG_N(env, 1, "matrix expected");
+    msize = a->m * element_size(a->type);
+    size = a->n * msize;
+    dst = enif_make_new_binary(env, size, &bin);
+    src = a->data;
+    
+    for (i = 0; i < (int)a->n; i++) {
+	memcpy(dst, src, msize);
+	dst += msize;
+	src += a->n_stride;
+    }
+    return bin;
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 //  copy element by element via index, assume at == ct
@@ -5004,28 +5176,28 @@ static void m_apply2(
     else {
 	if (ap->rowmajor && bp->rowmajor)
 	    func(FALSE,
-		ap->type, ap->first, ap->n_stride, ap->m_stride,
-		bp->type, bp->first, bp->n_stride, bp->m_stride,
-		cp->type, cp->first, cp->m_stride, cp->n_stride,
-		cp->n, cp->m, extra);
+		 ap->type, ap->first, ap->n_stride, ap->m_stride,
+		 bp->type, bp->first, bp->n_stride, bp->m_stride,
+		 cp->type, cp->first, cp->m_stride, cp->n_stride,
+		 cp->m, cp->n, extra);
 	else if (!ap->rowmajor && bp->rowmajor)
 	    func(FALSE,
-		ap->type, ap->first, ap->m_stride, ap->n_stride,
-		bp->type, bp->first, bp->n_stride, bp->m_stride,
-		cp->type, cp->first, cp->m_stride, cp->n_stride,
-		cp->n, cp->m, extra);
+		 ap->type, ap->first, ap->m_stride, ap->n_stride,
+		 bp->type, bp->first, bp->n_stride, bp->m_stride,
+		 cp->type, cp->first, cp->m_stride, cp->n_stride,
+		 cp->m, cp->n, extra);
 	else if (ap->rowmajor && !bp->rowmajor)
 	    func(FALSE,
-		ap->type, ap->first, ap->n_stride, ap->m_stride,
-		bp->type, bp->first, bp->m_stride, bp->n_stride,
-		cp->type, cp->first, cp->m_stride, cp->n_stride,
-		cp->n, cp->m, extra);
+		 ap->type, ap->first, ap->n_stride, ap->m_stride,
+		 bp->type, bp->first, bp->m_stride, bp->n_stride,
+		 cp->type, cp->first, cp->m_stride, cp->n_stride,
+		 cp->m, cp->n, extra);
 	else
 	    func(use_vector,
-		ap->type, ap->first, ap->m_stride, ap->n_stride,
-		bp->type, bp->first, bp->m_stride, bp->n_stride,
-		cp->type, cp->first, cp->m_stride, cp->n_stride,
-		cp->n, cp->m, extra);
+		 ap->type, ap->first, ap->m_stride, ap->n_stride,
+		 bp->type, bp->first, bp->m_stride, bp->n_stride,
+		 cp->type, cp->first, cp->m_stride, cp->n_stride,
+		 cp->m, cp->n, extra);
     }
 }
 
@@ -5904,181 +6076,326 @@ static ERL_NIF_TERM matrix_bnot(ErlNifEnv* env, int argc, const ERL_NIF_TERM arg
 }
 
 //
-// {{ret,type},Rd}
-// {{instr,type},Rd,Imm12}
-// {{instr,type},Rd,Ri}
-// {{instr,type},Rd,Ri,imm8}
-// {{instr,type},Rd,Ri,Rj}
+// {ret,type,Ri}
+// {instr,type,Rd,Imm12}
+// {instr,type,Rd,Ri}
+// {instr,type,Rd,Ri,imm8}
+// {instr,type,Rd,Ri,Rj}
 //
+
+// r0..r15 | {r,0..15}
+static int get_r_reg(ErlNifEnv* env, ERL_NIF_TERM arg, int* rp)
+{
+    const ERL_NIF_TERM* rs;
+    int arity;
+    char rname[4];  // r15\0
+
+    if (enif_get_atom(env, arg, rname, sizeof(rname), ERL_NIF_LATIN1)) {
+	if (rname[0] == 'r') {
+	    int r = -1;
+	    if ((rname[1] >= '0') && (rname[1] <= '9') && (rname[2] == '\0'))
+		r = (rname[1]-'0');
+	    else if ((rname[1] >= '0') && (rname[1] <= '9') &&
+		     (rname[2] >= '0') && (rname[2] <= '9') &&
+		     (rname[3] == '\0'))
+		r = 10*(rname[1]-'0') + (rname[2]-'0');
+	    else
+		return 0;
+	    if ((r < 0) || (r > 15)) return 0;
+	    *rp = r;
+	    return 1;
+	}
+	return 0;
+    }
+    else if (enif_get_tuple(env, arg, &arity, &rs) && (arity == 2)) {
+	int r;
+	if (rs[0] != ATOM(r))
+	    return 0;
+	if (!enif_get_int(env,rs[1], &r) || (r < 0) || (r > 15))
+	    return 0;
+	*rp = r;
+	return 1;
+    }
+    return 0;
+}
+
+static int get_v_reg(ErlNifEnv* env, ERL_NIF_TERM arg, int* rp)
+{
+    const ERL_NIF_TERM* rs;
+    int arity;
+    char rname[4];  // r15\0
+
+    if (enif_get_atom(env, arg, rname, sizeof(rname), ERL_NIF_LATIN1)) {
+	if (rname[0] == 'v') {
+	    int r = -1;
+	    if ((rname[1] >= '0') && (rname[1] <= '9') && (rname[2] == '\0'))
+		r = (rname[1]-'0');
+	    else if ((rname[1] >= '0') && (rname[1] <= '9') &&
+		     (rname[2] >= '0') && (rname[2] <= '9') &&
+		     (rname[3] == '\0'))
+		r = 10*(rname[1]-'0') + (rname[2]-'0');
+	    else
+		return 0;
+	    if ((r < 0) || (r > 15)) return 0;
+	    *rp = r;
+	    return 1;
+	}
+	return 0;
+    }
+    else if (enif_get_tuple(env, arg, &arity, &rs) && (arity == 2)) {
+	int r;
+	if (rs[0] != ATOM(v))
+	    return 0;
+	if (!enif_get_int(env,rs[1], &r) || (r < 0) || (r > 15))
+	    return 0;
+	*rp = r;
+	return 1;
+    }
+    return 0;
+}
+
 
 static int load_program(ErlNifEnv* env, ERL_NIF_TERM arg, int nargs,
 			instr_t* prog, size_t maxlen)
 {
     UNUSED(nargs);
     ERL_NIF_TERM list = arg;
-    ERL_NIF_TERM head, tail;    
+    ERL_NIF_TERM head, tail;
     int pc = 0;
     int len = maxlen-2;  // int|float arg followed by (auto) ret
     
     while((len>0) && enif_get_list_cell(env, list, &head, &tail)) {
-	const ERL_NIF_TERM* elems;
+	const ERL_NIF_TERM* elem;
+	const ERL_NIF_TERM* typ;	
 	int arity;
-	const ERL_NIF_TERM* ie;
-	int ia;
+	int ari;	
 	int pos = 0;
 	uint8_t op;
-	matrix_type_t type;
+	matrix_type_t type = UINT8;
 	int ilen = 0;  // extra instruction len MOVC!
 
-	if (!enif_get_tuple(env, head, &arity, &elems) || (arity < 2))
-	    return -1;
-
-	// {instruction,type}
-	if (!enif_get_tuple(env, elems[pos], &ia, &ie) || (ia != 2))
+	if (!enif_get_tuple(env, head, &arity, &elem) || (arity < 2))
 	    return -1;
 
 	// first decode the instruction name!
-	if (ie[0] == ATOM(nop))  op = OP_NOP;
-	
-	else if (ie[0] == ATOM(ret))  op = OP_RET;
-	else if (ie[0] == ATOM(mov))  op = OP_MOV; // updated!
-	else if (ie[0] == ATOM(neg))  op = OP_NEG;
-	else if (ie[0] == ATOM(bnot)) op = OP_BNOT;
-	else if (ie[0] == ATOM(inv))  op = OP_INV;
-	else if (ie[0] == ATOM(band)) op = OP_BAND;
-	else if (ie[0] == ATOM(bor))  op = OP_BOR;
-	else if (ie[0] == ATOM(bxor)) op = OP_BXOR;	
-	
-	else if (ie[0] == ATOM(add))  op = OP_ADD;
-	else if (ie[0] == ATOM(sub))  op = OP_SUB;
-	else if (ie[0] == ATOM(mul))  op = OP_MUL;
-	else if (ie[0] == ATOM(cmplt)) op = OP_CMPLT;
-	else if (ie[0] == ATOM(cmple)) op = OP_CMPLE;
-	else if (ie[0] == ATOM(cmpeq)) op = OP_CMPEQ;
-	else if (ie[0] == ATOM(cmpgt)) op = OP_CMPGT;
-	else if (ie[0] == ATOM(cmpge)) op = OP_CMPGE;
-	else if (ie[0] == ATOM(cmpne)) op = OP_CMPNE;	
-	
-	else if (ie[0] == ATOM(vret))  op = OP_VRET;
-	else if (ie[0] == ATOM(vmov))  op = OP_VMOV;
-	else if (ie[0] == ATOM(vneg))  op = OP_VNEG;
-	else if (ie[0] == ATOM(vbnot)) op = OP_VBNOT;
-	else if (ie[0] == ATOM(vinv))  op = OP_VINV;
-	else if (ie[0] == ATOM(vband)) op = OP_VBAND;
-	else if (ie[0] == ATOM(vbor))  op = OP_VBOR;
-	else if (ie[0] == ATOM(vbxor)) op = OP_VBXOR;	
-	
-	else if (ie[0] == ATOM(vadd))  op = OP_VADD;
-	else if (ie[0] == ATOM(vsub))  op = OP_VSUB;
-	else if (ie[0] == ATOM(vmul))  op = OP_VMUL;
-	else if (ie[0] == ATOM(vcmplt)) op = OP_VCMPLT;
-	else if (ie[0] == ATOM(vcmple)) op = OP_VCMPLE;
-	else if (ie[0] == ATOM(vcmpeq)) op = OP_VCMPEQ;
-	else if (ie[0] == ATOM(vcmpgt)) op = OP_VCMPGT;
-	else if (ie[0] == ATOM(vcmpge)) op = OP_VCMPGE;
-	else if (ie[0] == ATOM(vcmpne)) op = OP_VCMPNE;	
-	
+	if (elem[0] == ATOM(nop))  op = OP_NOP;
+	else if (elem[0] == ATOM(jmp))  op = OP_JMP;
+	else if (elem[0] == ATOM(jz))   op = OP_JZ;
+	else if (elem[0] == ATOM(jnz))  op = OP_JNZ;
+	else if (elem[0] == ATOM(ret))  op = OP_RET;
+	else if (elem[0] == ATOM(ld))  op = OP_LD;
+	else if (elem[0] == ATOM(ldm))  op = OP_LDM;
+	else if (elem[0] == ATOM(ldx))  op = OP_LDX;
+	else if (elem[0] == ATOM(st))  op = OP_ST;
+	else if (elem[0] == ATOM(stm))  op = OP_STM;
+	else if (elem[0] == ATOM(stx))  op = OP_STX;
+	else if (elem[0] == ATOM(mov))  op = OP_MOV;
+	else if (elem[0] == ATOM(neg))  op = OP_NEG;
+	else if (elem[0] == ATOM(bnot)) op = OP_BNOT;
+	else if (elem[0] == ATOM(inv))  op = OP_INV;
+	else if (elem[0] == ATOM(band)) op = OP_BAND;
+	else if (elem[0] == ATOM(bor))  op = OP_BOR;
+	else if (elem[0] == ATOM(bxor)) op = OP_BXOR;	
+	else if (elem[0] == ATOM(add))  op = OP_ADD;
+	else if (elem[0] == ATOM(sub))  op = OP_SUB;
+	else if (elem[0] == ATOM(rsub)) op = OP_RSUB;
+	else if (elem[0] == ATOM(mul))  op = OP_MUL;
+	else if (elem[0] == ATOM(sll))  op = OP_SLL;
+	else if (elem[0] == ATOM(srl))  op = OP_SRL;
+	else if (elem[0] == ATOM(sra))  op = OP_SRA;		
+	else if (elem[0] == ATOM(lt))   op = OP_CMPLT;
+	else if (elem[0] == ATOM(le))   op = OP_CMPLE;
+	else if (elem[0] == ATOM(eq))   op = OP_CMPEQ;
+	else if (elem[0] == ATOM(gt))   op = OP_CMPGT;
+	else if (elem[0] == ATOM(ge))   op = OP_CMPGE;
+	else if (elem[0] == ATOM(ne))   op = OP_CMPNE;	
+	else if (elem[0] == ATOM(vret))  op = OP_VRET;
+	else if (elem[0] == ATOM(vld))  op = OP_VLD;
+	else if (elem[0] == ATOM(vldm))  op = OP_VLDM;
+	else if (elem[0] == ATOM(vldx))  op = OP_VLDX;
+	else if (elem[0] == ATOM(vst))  op = OP_VST;
+	else if (elem[0] == ATOM(vstm))  op = OP_VSTM;
+	else if (elem[0] == ATOM(vstx))  op = OP_VSTX;
+	else if (elem[0] == ATOM(vmov))  op = OP_VMOV;
+	else if (elem[0] == ATOM(vneg))  op = OP_VNEG;
+	else if (elem[0] == ATOM(vbnot)) op = OP_VBNOT;
+	else if (elem[0] == ATOM(vinv))  op = OP_VINV;
+	else if (elem[0] == ATOM(vadd))  op = OP_VADD;
+	else if (elem[0] == ATOM(vsub))  op = OP_VSUB;
+	else if (elem[0] == ATOM(vrsub)) op = OP_VRSUB;
+	else if (elem[0] == ATOM(vmul))  op = OP_VMUL;
+	else if (elem[0] == ATOM(vsll))  op = OP_VSLL;
+	else if (elem[0] == ATOM(vsrl))  op = OP_VSRL;
+	else if (elem[0] == ATOM(vsra))  op = OP_VSRA;
+	else if (elem[0] == ATOM(vband)) op = OP_VBAND;
+	else if (elem[0] == ATOM(vbor))  op = OP_VBOR;
+	else if (elem[0] == ATOM(vbxor)) op = OP_VBXOR;	
+	else if (elem[0] == ATOM(vlt))   op = OP_VCMPLT;
+	else if (elem[0] == ATOM(vle))   op = OP_VCMPLE;
+	else if (elem[0] == ATOM(veq))   op = OP_VCMPEQ;
+	else if (elem[0] == ATOM(vgt))   op = OP_VCMPGT;
+	else if (elem[0] == ATOM(vge))   op = OP_VCMPGE;
+	else if (elem[0] == ATOM(vne))   op = OP_VCMPNE;
 	else return -1;
 
 	prog[pc].op = op;
-
-	if (ie[1] == ATOM(uint8))       type = UINT8;
-	else if (ie[1] == ATOM(uint16)) type = UINT16;
-	else if (ie[1] == ATOM(uint32)) type = UINT32;
-	else if (ie[1] == ATOM(uint64)) type = UINT64;
-	else if (ie[1] == ATOM(uint128)) type = UINT128;
-	else if (ie[1] == ATOM(int8))   type = INT8;
-	else if (ie[1] == ATOM(int16))  type = INT16;
-	else if (ie[1] == ATOM(int32))  type = INT32;
-	else if (ie[1] == ATOM(int64))  type = INT64;
-	else if (ie[1] == ATOM(int128)) type = INT128;
-	else if (ie[1] == ATOM(float16)) type = FLOAT16;
-	else if (ie[1] == ATOM(float32)) type = FLOAT32;
-	else if (ie[1] == ATOM(float64)) type = FLOAT64;
-	else return -1;
-	prog[pc].type = type;
-	
 	pos++;
+	
+	enif_fprintf(stdout, "OP = %s\r\n", asm_opname(op));
 
-	// pos = 1
-	// Rd is present except for RET|VRET
-	if ((op != OP_RET) && (op != OP_VRET)) {
-	    const ERL_NIF_TERM* rs;
-	    int ri;
-	    if (pos >= arity) return -1;  // missing rd register
-	    if (!enif_get_tuple(env, elems[pos], &ri, &rs) || (ri != 2))
-		return -1;
-	    if (rs[0] == ATOM(r)) {
-		int d;
-		if (!enif_get_int(env,rs[1], &d) || (d < 0) || (d > 15))
-		return -1;
-		prog[pc].rd = d;
+	
+	if (op == OP_JMP) {
+	    prog[pc].type = UINT8;
+	    pos++;
+	}
+	else {
+	    if (elem[1] == ATOM(u8))        type = UINT8;
+	    else if (elem[1] == ATOM(u16))  type = UINT16;
+	    else if (elem[1] == ATOM(u32))  type = UINT32;
+	    else if (elem[1] == ATOM(u64))  type = UINT64;
+	    else if (elem[1] == ATOM(u128)) type = UINT128;
+	    else if (elem[1] == ATOM(i8))   type = INT8;
+	    else if (elem[1] == ATOM(i16))  type = INT16;
+	    else if (elem[1] == ATOM(i32))  type = INT32;
+	    else if (elem[1] == ATOM(i64))  type = INT64;
+	    else if (elem[1] == ATOM(i128)) type = INT128;
+	    else if (elem[1] == ATOM(f8))   type = FLOAT8;	
+	    else if (elem[1] == ATOM(f16))  type = FLOAT16;
+	    else if (elem[1] == ATOM(f32))  type = FLOAT32;
+	    else if (elem[1] == ATOM(f64))  type = FLOAT64;
+	    else if (enif_get_tuple(env, elem[1], &ari, &typ) && 
+		     (ari == 2)) {
+		if (typ[0] == ATOM(typ)) {
+		    int i;
+		    if (!enif_get_int(env, typ[1], &i) || (i < 0) || (i > 15))
+			return -1;
+		    type = TYP(i);
+		}
+		else
+		    return -1;
 	    }
-	    else if (rs[0] == ATOM(r)) {
-		int d;
-		if (!enif_get_int(env,rs[1], &d) || (d < 0) || (d > 15))
+	    else
 		return -1;
+	    enif_fprintf(stdout, "TYPE = %s\r\n", asm_typename(type));
+	    prog[pc].type = type;
+	    pos++;
+	}
+
+	// Rd is present except for RET|VRET|JMP|JZ|JNZ
+	if ((op != OP_RET) && (op != OP_VRET) &&
+	    (op != OP_JMP) && (op != OP_JZ) &&
+	    (op != OP_JNZ)) {
+	    int d;
+	    if (pos >= arity)
+		return -1;  // missing rd register
+	    
+	    enif_fprintf(stdout, "RD = %T\r\n", elem[pos]);
+	    
+	    if (get_r_reg(env, elem[pos], &d) && !(op & OP_VEC))
 		prog[pc].rd = d;
-	    }
+	    else if (get_v_reg(env, elem[pos], &d) && (op & OP_VEC))
+		prog[pc].rd = d;
+	    else
+		return -1;
 	    pos++;
 	}
 	
 	// Ri pos=2 / imm12
 	{
-	    const ERL_NIF_TERM* rs;
-	    int ri, imm12;
-	    // {r,i} | {v,i} | <int>
-	    if (!enif_get_tuple(env, elems[pos], &ri, &rs) || (ri != 2))
-		return -1;
-	    if (rs[0] == ATOM(r)) {
-		int i;
-		if (!enif_get_int(env, rs[1], &i) || (i < 0) || (i > 15))
-		    return -1;
-		prog[pc].ri = i;
-	    }
-	    else if (rs[0] == ATOM(v)) {
-		int i;
-		if (!enif_get_int(env, rs[1], &i) || (i < 0) || (i > 15))
-		    return -1;
-		prog[pc].ri = i;
-	    }
-	    else if (enif_get_int(env, rs[0], &imm12)) {
-		prog[pc].op |= OP_IMM;  // mark as immediate op		
+	    int imm12;
+	    if (enif_get_int(env, elem[pos], &imm12)) {
+		prog[pc].op |= OP_IMM;  // mark as immediate op
 		// FIXME: check valid op! MOV
 		prog[pc].imm12 = imm12;
 	    }
-	    else
-		return -1;
+	    else {
+		int ri;
+		const ERL_NIF_TERM* rs;
+	    
+		if (!enif_get_tuple(env, elem[pos], &ri, &rs) || (ri != 2))
+		    return -1;
+		if ((rs[0] == ATOM(r)) && !(op & OP_VEC)) {
+		    int r;
+		    if (!enif_get_int(env, rs[1], &r) || (r < 0) || (r > 15))
+			return -1;
+		    prog[pc].ri = r;
+		}
+		else if ((rs[0] == ATOM(v)) && (op & OP_VEC)) {
+		    int v;
+		    if (!enif_get_int(env, rs[1], &v) || (v < 0) || (v > 15))
+			return -1;
+		    prog[pc].ri = v;
+		}
+		else if ((rs[0] == ATOM(arg)) &&
+			 ((op == OP_LD) || (op == OP_VLD))) {
+		    int i;
+		    if (!enif_get_int(env, rs[1], &i) || (i < 0) || (i > 15))
+			return -1;
+		    prog[pc].ri = i;
+		}
+		else if ((rs[0] == ATOM(arg)) &&
+			 ((op == OP_ST) || (op == OP_VST))) {
+		    int i;
+		    if (!enif_get_int(env, rs[1], &i) || (i < 0) || (i > 15))
+			return -1;
+		    prog[pc].ri = i;
+		}
+		else if ((rs[0] == ATOM(mem)) &&
+			 ((op == OP_STM) || (op == OP_VSTM) ||
+			  (op == OP_LDM) || (op == OP_VLDM))) {
+		    int i;
+		    if (!enif_get_int(env, rs[1], &i) || (i < 0) || (i > 255))
+			return -1;
+		    prog[pc].ri = i;
+		}
+		else if ((rs[0] == ATOM(mem)) &&
+			 ((op == OP_STX) || (op == OP_VSTX) ||
+			  (op == OP_LDX) || (op == OP_VLDX))) {
+		    int i;
+		    if (!get_r_reg(env, rs[1], &i))
+			return -1;
+		    prog[pc].ri = i;
+		}
+		else
+		    return -1;		
+	    }
 	    pos++;
 	}
 
 	// Rj (second source) is present if binary op OP_BIN / imm8
-	if ((op & OP_BIN) && (op != OP_RET) && (op != OP_VRET)) {
-	    const ERL_NIF_TERM* rs;
-	    int ri, imm8;
-	    if (pos >= arity) return -1;  // missing rj register
-	    if (!enif_get_tuple(env, elems[pos], &ri, &rs) || (ri != 2))
-		return -1;
-	    if (rs[0] == ATOM(r)) {
-		int j;
-		if (!enif_get_int(env, rs[1], &j) || (j < 0) || (j > 15))
-		    return -1;
-		prog[pc].rj = j;
-		// FIXME: op != OP_VEC
-	    }
-	    else if (rs[0] == ATOM(v)) {
-		int j;
-		if (!enif_get_int(env, rs[1], &j) || (j < 0) || (j > 15))
-		    return -1;
-		prog[pc].rj = j;
-		// FIXME: op == OP_VEC		
-	    }
-	    else if (enif_get_int(env, rs[0], &imm8)) {
+	if (op & OP_BIN) {
+	    int imm8;
+	    if (pos >= arity)
+		return -1;  // missing rj register or imm8
+	    if (enif_get_int(env, elem[pos], &imm8)) {
 		prog[pc].op |= OP_IMM;  // mark as immediate op
 		prog[pc].imm8 = imm8;
 	    }
+	    else {
+		const ERL_NIF_TERM* rs;
+		int ri;
+		if (!enif_get_tuple(env, elem[pos], &ri, &rs) || (ri != 2))
+		    return -1;
+		if ((rs[0] == ATOM(r)) && !(op & OP_VEC)) {
+		    int r;
+		    if (!enif_get_int(env, rs[1], &r) || (r < 0) || (r > 15))
+			return -1;
+		    prog[pc].rj = r;
+		}
+		else if ((rs[0] == ATOM(v)) && (op & OP_VEC)) {
+		    int v;
+		    if (!enif_get_int(env, rs[1], &v) || (v < 0) || (v > 15))
+			return -1;
+		    prog[pc].rj = v;
+		}
+		else
+		    return -1;
+	    }
 	    pos++;
 	}
+	print_op(stdout, &prog[pc]);
+	enif_fprintf(stdout, "\r\n");
+	
 	pc++;         // next instruction
 	pc += ilen;   // skip instruction data MOVC
 	len--;
@@ -6086,7 +6403,7 @@ static int load_program(ErlNifEnv* env, ERL_NIF_TERM arg, int nargs,
     }
     if (enif_is_empty_list(env, list)) {
 	prog[pc].op = OP_RET;
-	return 0;
+	return pc;
     }
     return -1;
 }
@@ -6100,23 +6417,28 @@ static ERL_NIF_TERM matrix_eval(ErlNifEnv* env, int argc,
 {
     instr_t prog[MAX_PROG_SIZE];
     ERL_NIF_TERM list;
-    unsigned len;
-    
+    unsigned arg_len;
+    int prog_len;
+
     list = argv[1];
-    if (!enif_get_list_length(env, list, &len) && (len > 2))
+    if (!enif_get_list_length(env, list, &arg_len) && (arg_len > 2))
 	return enif_make_badarg(env);
-    if (load_program(env, argv[0], (int)len, prog, MAX_PROG_SIZE) < 0)
+    
+    if ((prog_len = load_program(env, argv[0],
+				 (int)arg_len, prog, MAX_PROG_SIZE)) < 0)
 	return EXCP_BADARG_N(env, 1, "invalid program");
+    
+    print_program(prog, prog_len);
 
     if (argc == 2) {
 	ERL_NIF_TERM av[2];
 
 	enif_get_list_cell(env, list, &av[0], &list);
-	if (len == 1) {
+	if (arg_len == 1) {
 	    return unary_op(env, 1, av, mop_eval1, prog,
 			    copy_type, ALL_TYPES, ALL_TYPES);
 	}
-	else if (len == 2) {
+	else if (arg_len == 2) {
 	    enif_get_list_cell(env, list, &av[1], &list);
 	    return binary_op(env, 2, av, mop_eval2, prog,
 			     combine_type, ALL_TYPES, ALL_TYPES, ALL_TYPES);
@@ -6126,12 +6448,12 @@ static ERL_NIF_TERM matrix_eval(ErlNifEnv* env, int argc,
 	ERL_NIF_TERM av[3];
 
 	enif_get_list_cell(env, list, &av[0], &list);
-	if (len == 1) {
+	if (arg_len == 1) {
 	    av[1] = argv[2];
 	    return unary_op(env, 2, av, mop_eval1, prog,
 			    copy_type, ALL_TYPES, ALL_TYPES);	    
 	}
-	else if (len ==2) {
+	else if (arg_len ==2) {
 	    enif_get_list_cell(env, list, &av[1], &list);
 	    av[2] = argv[2];
 	    return binary_op(env, 3, av, mop_eval2, prog,
@@ -6571,10 +6893,16 @@ ERL_NIF_TERM matrix_fill(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     matrix_t *a, *c;
     UNUSED(argc);
 
-    if (!get_matrix(env, argv[0], &mat[0], &a))
-	return enif_make_badarg(env);
     if (!get_matrix(env, argv[1], &mat[1], &c))
 	return enif_make_badarg(env);
+
+    if (!get_scalar_matrix(env,argv[0],&mat[0],&a,
+			   c->rowmajor,c->type,c->n,c->m))
+	return enif_make_badarg(env);
+
+//    if (!get_matrix(env, argv[0], &mat[0], &a))
+//	return enif_make_badarg(env);
+
     if (c->ptr == 0) // must be resource matrix!
 	return enif_make_badarg(env);
 
@@ -6612,7 +6940,6 @@ ERL_NIF_TERM matrix_sigmoid(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     return make_matrix_t(env,c,res);
 }
 
-// sigmoid_prime a matrix use the output version d(y) = y*(1-y)
 ERL_NIF_TERM matrix_sigmoid_prime(ErlNifEnv* env, int argc,
 				  const ERL_NIF_TERM argv[])
 {
@@ -6630,12 +6957,59 @@ ERL_NIF_TERM matrix_sigmoid_prime(ErlNifEnv* env, int argc,
 	return enif_make_badarg(env);
 
     matrix_r_lock(y);
-    sigmoid_prime1(y->type, y->first, y->n_stride, y->m_stride,
+    sigmoid_prime(y->type, y->first, y->n_stride, y->m_stride,
 		  c->type, c->first, c->n_stride, c->m_stride,
 		  c->n, c->m);
     matrix_r_unlock(y);
     return make_matrix_t(env,c,res);
 }
+
+// swish a matrix
+ERL_NIF_TERM matrix_swish(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+    matrix_t mat[1];
+    matrix_t *a, *c;
+    ERL_NIF_TERM res;
+    UNUSED(argc);
+
+    if (!get_matrix(env, argv[0], &mat[0], &a))
+	return enif_make_badarg(env);
+
+    if ((c=create_matrix(env,a->n,a->m,a->rowmajor,a->type,&res))==NULL)
+	return enif_make_badarg(env);
+
+    matrix_r_lock(a);
+    swish(a->type, a->first, a->n_stride, a->m_stride,
+	  c->type, c->first, c->n_stride, c->m_stride,
+	  c->n, c->m);
+    matrix_r_unlock(a);
+    return make_matrix_t(env,c,res);
+}
+
+ERL_NIF_TERM matrix_swish_prime(ErlNifEnv* env, int argc,
+				const ERL_NIF_TERM argv[])
+{
+    matrix_t mat[2];
+    matrix_t *a,*y,*c;
+    ERL_NIF_TERM res;
+    UNUSED(argc);
+
+    if (!get_matrix(env, argv[0], &mat[0], &a))
+	return enif_make_badarg(env);
+    if (!get_matrix(env, argv[1], &mat[1], &y))
+	return enif_make_badarg(env);
+
+    if ((c=create_matrix(env,a->n,a->m,a->rowmajor,a->type,&res))==NULL)
+	return enif_make_badarg(env);
+
+    matrix_r_lock(y);
+    swish_prime(y->type, y->first, y->n_stride, y->m_stride,
+		c->type, c->first, c->n_stride, c->m_stride,
+		c->n, c->m);
+    matrix_r_unlock(y);
+    return make_matrix_t(env,c,res);
+}
+
 
 // rectifier a matrix
 ERL_NIF_TERM matrix_relu(ErlNifEnv* env, int argc,
@@ -6660,7 +7034,7 @@ ERL_NIF_TERM matrix_relu(ErlNifEnv* env, int argc,
     return make_matrix_t(env,c,res);
 }
 
-// n m and type
+// n m type and rowmajor
 ERL_NIF_TERM matrix_identity(ErlNifEnv* env, int argc,
 			     const ERL_NIF_TERM argv[])
 {
@@ -6673,6 +7047,7 @@ ERL_NIF_TERM matrix_identity(ErlNifEnv* env, int argc,
     size_t col_step;
     byte_t* cp;
     scalar_t one;
+    bool_t rowmajor;
     UNUSED(argc);
 
     if (!enif_get_uint(env, argv[0], &n))  // rows
@@ -6681,9 +7056,11 @@ ERL_NIF_TERM matrix_identity(ErlNifEnv* env, int argc,
 	return enif_make_badarg(env);
     if (!enif_get_uint(env, argv[2], &type)) // type
 	return enif_make_badarg(env);
+    if (!get_bool(env, argv[3], &rowmajor))
+	return enif_make_badarg(env);    
     if (type >= NUM_TYPES)
 	return enif_make_badarg(env);
-    if ((c=create_matrix(env,n,m,TRUE,type,&res))==NULL)
+    if ((c=create_matrix(env,n,m,rowmajor,type,&res))==NULL)
 	return enif_make_badarg(env);
 
     memset(c->data, 0, c->size);  // set to zero
@@ -6724,14 +7101,14 @@ ERL_NIF_TERM matrix_apply1(ErlNifEnv* env, int argc,
     else if (argv[0] == ATOM(negate))        op = NEGATE;
     else if (argv[0] == ATOM(sigmoid))       op = SIGMOID;
     else if (argv[0] == ATOM(sigmoid_prime)) op = SIGMOID_PRIME;
-    else if (argv[0] == ATOM(sigmoid_prime1)) op = SIGMOID_PRIME1;
+    else if (argv[0] == ATOM(swish))       op = SWISH;
+    else if (argv[0] == ATOM(swish_prime)) op = SWISH_PRIME;    
     else if (argv[0] == ATOM(relu))          op = RELU;
     else if (argv[0] == ATOM(relu_prime))    op = RELU_PRIME;
     else if (argv[0] == ATOM(leaky_relu))    op = LEAKY_RELU;
     else if (argv[0] == ATOM(leaky_relu_prime)) op = LEAKY_RELU_PRIME;
     else if (argv[0] == ATOM(tanh))          op = TANH;
     else if (argv[0] == ATOM(tanh_prime))    op = TANH_PRIME;
-    else if (argv[0] == ATOM(tanh_prime1))   op = TANH_PRIME1;
     else if (argv[0] == ATOM(softplus))      op = SOFTPLUS;
     else if (argv[0] == ATOM(softplus_prime)) op = SOFTPLUS_PRIME;
     else if (argv[0] == ATOM(uniform))       op = UNIFORM;
@@ -7820,103 +8197,142 @@ static int matrix_load(ErlNifEnv* env, void** priv_data, ERL_NIF_TERM load_info)
     ErlNifResourceFlags tried;
 
     DBG("matrix_load\r\n");
-    LOAD_ATOM(env,matrix);
-    LOAD_ATOM(env,matrix_t);
-    LOAD_ATOM(env,sigmoid);
-    LOAD_ATOM(env,sigmoid_prime);
-    LOAD_ATOM(env,sigmoid_prime1);
-    LOAD_ATOM(env,relu);
-    LOAD_ATOM(env,relu_prime);
-    LOAD_ATOM(env,leaky_relu);
-    LOAD_ATOM(env,leaky_relu_prime);
-    LOAD_ATOM(env,tanh);
-    LOAD_ATOM(env,tanh_prime);
-    LOAD_ATOM(env,tanh_prime1);
-    LOAD_ATOM(env,softplus);
-    LOAD_ATOM(env,softplus_prime);
-    LOAD_ATOM(env,negate);
-    LOAD_ATOM(env,uniform);
-    LOAD_ATOM(env,normal);
-    LOAD_ATOM(env,zero);
-    LOAD_ATOM(env,one);
-    LOAD_ATOM(env,copy);
-    LOAD_ATOM(env,true);
-    LOAD_ATOM(env,false);
-    LOAD_ATOM(env,undefined);
-    LOAD_ATOM(env,exp);
-    LOAD_ATOM(env,abs);
-    LOAD_ATOM(env,ascend);
-    LOAD_ATOM(env,descend);
+    LOAD_ATOM(matrix);
+    LOAD_ATOM(matrix_t);
+    LOAD_ATOM(sigmoid);
+    LOAD_ATOM(sigmoid_prime);
+    LOAD_ATOM(relu);
+    LOAD_ATOM(relu_prime);
+    LOAD_ATOM(leaky_relu);
+    LOAD_ATOM(leaky_relu_prime);
+    LOAD_ATOM(tanh);
+    LOAD_ATOM(tanh_prime);
+    LOAD_ATOM(softplus);
+    LOAD_ATOM(softplus_prime);
+    LOAD_ATOM(swish);
+    LOAD_ATOM(swish_prime);
+    LOAD_ATOM(negate);
+    LOAD_ATOM(uniform);
+    LOAD_ATOM(normal);
+    LOAD_ATOM(zero);
+    LOAD_ATOM(one);
+    LOAD_ATOM(copy);
+    LOAD_ATOM(true);
+    LOAD_ATOM(false);
+    LOAD_ATOM(undefined);
+    LOAD_ATOM(exp);
+    LOAD_ATOM(abs);
+    LOAD_ATOM(ascend);
+    LOAD_ATOM(descend);
     // info
-    LOAD_ATOM(env,rowmajor);
-    LOAD_ATOM(env,n);
-    LOAD_ATOM(env,n_stride);
-    LOAD_ATOM(env,m);
-    LOAD_ATOM(env,m_stride);
-    LOAD_ATOM(env,k_stride);    
-    LOAD_ATOM(env,rows);
-    LOAD_ATOM(env,columns);
-    LOAD_ATOM(env,type);
-    LOAD_ATOM(env,size);
-    LOAD_ATOM(env,parent);
-    LOAD_ATOM(env,error);
-    LOAD_ATOM(env,notsup);
-    LOAD_ATOM(env,badarg);
+    LOAD_ATOM(rowmajor);
+    LOAD_ATOM(n);
+    LOAD_ATOM(n_stride);
+    LOAD_ATOM(m);
+    LOAD_ATOM(m_stride);
+    LOAD_ATOM(k_stride);    
+    LOAD_ATOM(rows);
+    LOAD_ATOM(columns);
+    LOAD_ATOM(type);
+    LOAD_ATOM(size);
+    LOAD_ATOM(parent);
+    LOAD_ATOM(error);
+    LOAD_ATOM(notsup);
+    LOAD_ATOM(badarg);
     // instructions
-    LOAD_ATOM(env,r);
-    LOAD_ATOM(env,v);
-    LOAD_ATOM(env,a);
-    LOAD_ATOM(env,c);
-    LOAD_ATOM(env,nop);
-    LOAD_ATOM(env,jmp);
-    LOAD_ATOM(env,jz);
-    LOAD_ATOM(env,jnz);
-    LOAD_ATOM(env,ret);
-    LOAD_ATOM(env,mov);    
-    LOAD_ATOM(env,neg);
-    LOAD_ATOM(env,inv);
-    LOAD_ATOM(env,add);
-    LOAD_ATOM(env,sub);
-    LOAD_ATOM(env,mul);
-    LOAD_ATOM(env,cmplt);
-    LOAD_ATOM(env,cmple);
-    LOAD_ATOM(env,cmpeq);
-    LOAD_ATOM(env,cmpgt);
-    LOAD_ATOM(env,cmpge);
-    LOAD_ATOM(env,cmpne);    
-    LOAD_ATOM(env,band);
-    LOAD_ATOM(env,bor);
-    LOAD_ATOM(env,bxor);
-    LOAD_ATOM(env,bnot);
+    LOAD_ATOM(r);
+    LOAD_ATOM(v);
+    LOAD_ATOM(arg);
+    LOAD_ATOM(typ);
+    LOAD_ATOM(mem);
+    LOAD_ATOM(nop);
+    LOAD_ATOM(jmp);
+    LOAD_ATOM(jz);
+    LOAD_ATOM(jnz);
+    LOAD_ATOM(ld);
+    LOAD_ATOM(ldm);
+    LOAD_ATOM(ldx);
+    LOAD_ATOM(st);
+    LOAD_ATOM(stm);
+    LOAD_ATOM(stx);    
+    LOAD_ATOM(ret);
+    LOAD_ATOM(mov);    
+    LOAD_ATOM(neg);
+    LOAD_ATOM(inv);
+    LOAD_ATOM(add);
+    LOAD_ATOM(sub);
+    LOAD_ATOM(rsub);
+    LOAD_ATOM(mul);
+    LOAD_ATOM(sll);
+    LOAD_ATOM(srl);
+    LOAD_ATOM(sra);    
+    LOAD_ATOM(lt);
+    LOAD_ATOM(le);
+    LOAD_ATOM(gt);
+    LOAD_ATOM(ge);
+    LOAD_ATOM(eq);
+    LOAD_ATOM(ne);    
+    LOAD_ATOM(band);
+    LOAD_ATOM(bor);
+    LOAD_ATOM(bxor);
+    LOAD_ATOM(bnot);
 
-    LOAD_ATOM(env,vret);
-    LOAD_ATOM(env,vmov);    
-    LOAD_ATOM(env,vneg);
-    LOAD_ATOM(env,vinv);
-    LOAD_ATOM(env,vadd);
-    LOAD_ATOM(env,vsub);
-    LOAD_ATOM(env,vmul);
-    LOAD_ATOM(env,vcmplt);
-    LOAD_ATOM(env,vcmple);
-    LOAD_ATOM(env,vcmpeq);
-    LOAD_ATOM(env,vband);
-    LOAD_ATOM(env,vbor);
-    LOAD_ATOM(env,vbxor);
-    LOAD_ATOM(env,vbnot);    
+    LOAD_ATOM(vld);
+    LOAD_ATOM(vldm);
+    LOAD_ATOM(vldx);
+    LOAD_ATOM(vst);
+    LOAD_ATOM(vstm);
+    LOAD_ATOM(vstx);
+    LOAD_ATOM(vret);
+    LOAD_ATOM(vmov);    
+    LOAD_ATOM(vneg);
+    LOAD_ATOM(vinv);
+    LOAD_ATOM(vadd);
+    LOAD_ATOM(vsub);
+    LOAD_ATOM(vrsub);
+    LOAD_ATOM(vmul);
+    LOAD_ATOM(vsll);
+    LOAD_ATOM(vsrl);
+    LOAD_ATOM(vsra);
+    LOAD_ATOM(vlt);
+    LOAD_ATOM(vle);
+    LOAD_ATOM(vgt);
+    LOAD_ATOM(vge);
+    LOAD_ATOM(veq);
+    LOAD_ATOM(vne);    
+    LOAD_ATOM(vband);
+    LOAD_ATOM(vbor);
+    LOAD_ATOM(vbxor);
+    LOAD_ATOM(vbnot);    
 
-    LOAD_ATOM(env,uint8);
-    LOAD_ATOM(env,uint16);
-    LOAD_ATOM(env,uint32);
-    LOAD_ATOM(env,uint64);
-    LOAD_ATOM(env,uint128);
-    LOAD_ATOM(env,int8);
-    LOAD_ATOM(env,int16);
-    LOAD_ATOM(env,int32);
-    LOAD_ATOM(env,int64);
-    LOAD_ATOM(env,int128);
-    LOAD_ATOM(env,float16);
-    LOAD_ATOM(env,float32);
-    LOAD_ATOM(env,float64);
+    LOAD_ATOM(uint8);
+    LOAD_ATOM(uint16);
+    LOAD_ATOM(uint32);
+    LOAD_ATOM(uint64);
+    LOAD_ATOM(uint128);
+    LOAD_ATOM(int8);
+    LOAD_ATOM(int16);
+    LOAD_ATOM(int32);
+    LOAD_ATOM(int64);
+    LOAD_ATOM(int128);
+    LOAD_ATOM(float16);
+    LOAD_ATOM(float32);
+    LOAD_ATOM(float64);
+
+    LOAD_ATOM(u8);
+    LOAD_ATOM(u16);
+    LOAD_ATOM(u32);
+    LOAD_ATOM(u64);
+    LOAD_ATOM(u128);
+    LOAD_ATOM(i8);
+    LOAD_ATOM(i16);
+    LOAD_ATOM(i32);
+    LOAD_ATOM(i64);
+    LOAD_ATOM(i128);
+    LOAD_ATOM(f8);    
+    LOAD_ATOM(f16);
+    LOAD_ATOM(f32);
+    LOAD_ATOM(f64);    
         
     matrix_res = enif_open_resource_type(env, 0, "matrix",
 					 (ErlNifResourceDtor*) matrix_dtor,

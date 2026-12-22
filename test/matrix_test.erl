@@ -10,11 +10,11 @@
 -compile(export_all).
 -export([test_add/0]).
 -export([test_sub/0]).
+-export([test_eval/0]).
 -export([all/0]).
 
 -export([bench_multiply/1,bench_multiply/2,bench_multiply/3,bench_multiply/5]).
 -export([bench_add/1,bench_add/2,bench_add/3]).
--export([bench_eval/1,bench_eval/2,bench_eval/3]).
 -export([bench_subtract/1,bench_subtract/2,bench_subtract/3]).
 -export([bench_times/1,bench_times/2,bench_times/3]).
 -export([bench_negate/1,bench_negate/2,bench_negate/3]).
@@ -1128,6 +1128,49 @@ test_lu(N) ->
     0 = compare_matrix(A, A2),
     ok.
 
+test_eval() ->
+    N = 8,
+    M = 8,
+    Ts = [int8,int16,int32,int64,
+	  uint8,uint16,uint32,uint64,
+	  float32,float64],
+    Add = {vadd,{otyp,0},v2,v0,v1},
+    [begin
+	 ok = test_eval(N,M,Type,Add,fun(A,B) -> matrix:add(A,B) end)
+     end ||
+	Type <- Ts],
+    Sub = {vsub,{otyp,0},v2,v0,v1},
+    [begin
+	 ok = test_eval(N,M,Type,Sub,fun(A,B) -> matrix:subtract(A,B) end)
+     end ||
+	Type <- Ts],
+    Mul = {vmul,{otyp,0},v2,v0,v1},
+    [begin
+	 ok = test_eval(N,M,Type,Mul,fun(A,B) -> matrix:times(A,B) end)
+     end ||
+	Type <- Ts],
+    ok.
+    
+test_eval(N,M,Type,Op,AddFun) ->
+    A = matrix:uniform(N,M,Type),
+    io:format("A=\n"),matrix:print(A),
+    B = matrix:uniform(N,M,Type),
+    io:format("B=\n"),matrix:print(B),
+    C = matrix:eval([{vld,{ityp,0},v0,{in,0}},
+		     {vld,{ityp,1},v1,{in,1}},
+		     Op,
+		     {vst,{otyp,0},v2,{out,0}}], [A,B]),
+    io:format("C=\n"),matrix:print(C),
+    C1 = AddFun(A,B),
+    Diff = matrix:subtract(C, C1),
+    Sum = matrix:sum(Diff),
+    if Sum >= 0, Sum < 1 ->
+	    ok;
+       true ->
+	    error
+    end.
+
+
 compare_matrix(A,B) ->
     {An,Am} = matrix:size(A),
     {Bn,Bm} = matrix:size(B),
@@ -1303,13 +1346,6 @@ bench_pmul_loop(I, A, B, _) ->
     C = par_multiply(A, B),
     bench_pmul_loop(I-1,A,B,C).
 
-bench_eval(N) -> bench_eval(N,float32,1000).
-bench_eval(N,T) -> bench_eval(N,T,1000).
-bench_eval(N,T,L) -> bench(N,fun(A,B) -> matrix:eval2([a,b,add],A,B) end, T, L).
-bench_eval_table() ->
-    bench_table("matrix:eval2/3",
-		fun(A,B) -> matrix:eval2([a,b,add],A,B) end).
-
 bench_add(N) -> bench_add(N,float32,1000).
 bench_add(N,T) -> bench_add(N,T,1000).
 bench_add(N,T,L) -> bench(N,fun(A,B) -> matrix:add(A,B) end, T, L).
@@ -1337,6 +1373,7 @@ bench_negate(N,T) -> bench_negate(N,T,1000).
 bench_negate(N,T,L) -> bench(N,fun(A,_) -> matrix:negate(A) end, T, L).
 bench_negate_table() -> bench_table("matrix:negate/1", 
 				    fun(A,_) -> matrix:negate(A) end).
+
     
 %%
 %% Bench loop / table

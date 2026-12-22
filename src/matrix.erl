@@ -6,9 +6,11 @@
 
 -module(matrix).
 
--no_auto_import([size/1]).
--no_auto_import([abs/1]).
-%% -compile(native).
+-compile({no_auto_import,[abs/1]}).
+-compile({no_auto_import,[size/1]}).
+-compile({no_auto_import,[max/2]}).
+-compile({no_auto_import,[min/2]}).
+
 -on_load(init/0).
 -export([create/3, create/4, create/5]).
 -export([size/1]).
@@ -18,13 +20,15 @@
 -export([setelement/4]).
 -export([copy/1, copy/2, copy/4]).
 -export([fill/2]).
--export([from_list/1, from_list/2, from_list/3, from_list/4]).
--export([to_list/1]).
+-export([from_list/1, from_list/2, from_list/3, 
+	 from_list/4, from_list/5]).
+-export([to_list/1, to_tuple/1]).
 -export([normal/1, uniform/1, zero/1, one/1, identity/1]).
 -export([normal/2, uniform/2, zero/2, one/2, identity/2]).
 -export([normal/3, uniform/3, zero/3, one/3, identity/3]).
+-export([normal/4, uniform/4, zero/4, one/4, identity/4]).
 -export([rep/3, rep/4]).
--export([constant/2, constant/3, constant/4]).
+-export([constant/2, constant/3, constant/4, constant/5]).
 
 -export([cdata/2, cdata/3]).
 -export([add/2,add/3]).
@@ -67,12 +71,14 @@
 %%-export([is_complex_matrix/1]).
 
 -export([sigmoid/1, sigmoid_prime/2]).
+-export([swish/1, swish_prime/2]).
 -export([relu/1, relu_prime/2]).
 -export([leaky_relu/1, leaky_relu_prime/2]).
 -export([linear/1, linear_prime/2]).
 -export([tanh/1, tanh_prime/2]).
 -export([softplus/1,softplus_prime/2]).
 -export([softmax/1,softmax_prime/2]).
+
 -export([transpose/1,transpose/2]).
 -export([transpose_data/1, transpose_data/2]).
 -export([print/1, print/2, print/3, format/1, format/2, format/3]).
@@ -96,8 +102,9 @@
 -export([info/2, info/1]).
 
 %% internal nifs
--export([create_/5, identity_/3]).
+-export([create_/5, identity_/4]).
 -export([kmultiply_/4, ktimes_/4]).
+-export([data/1]).
 
 %% internal use
 -export([arg_type/1]).
@@ -120,6 +127,7 @@
 -export([foldl_matrix/3, foldr_matrix/3]).
 -export([invert_l/1, invert_u/1]).
 -export([det_/2]).
+
 -export_type([matrix/0]).
 
 -define(EPS, 2.2204460492503131e-16).        %% float32 smallest step
@@ -127,40 +135,54 @@
 -type sort_option() :: abs|ascend|descend.
 
 
--compile({no_auto_import,[size/1]}).
--compile({no_auto_import,[max/2]}).
--compile({no_auto_import,[min/2]}).
 
 -include("../include/matrix.hrl").
 
 -define(nif_stub(),
 	erlang:nif_error({nif_not_loaded,module,?MODULE,line,?LINE})).
 
+%% check if number is unsigned (0...N)
+-define(is_unsigned(X), ((bnot (X)) < 0)).
+%% check if number is natural (1..N)
+-define(is_natural(X), ((bnot (X)) < -1)).
+%% check for iolist (just simple top level check)
+-define(is_iolist(X), (is_list((X)) orelse is_binary((X)))).
+
 init() ->
     Nif = filename:join(code:priv_dir(matrix), "matrix_nif"),
     erlang:load_nif(Nif, 0).
 
--spec create(N::unsigned(), M::unsigned(), T::matrix_type()) ->
+-spec create(N::natural(), M::natural(), T::matrix_type()) ->
 	  matrix().
 
-create(N,M,T) ->
-    create(N,M,T,true,[]).
+create(N,M,Type) when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    create_it(N,M,Type,true,[]).
 
--spec create(N::unsigned(), M::unsigned(), T::matrix_type(), Data::iolist()) ->
+-spec create(N::natural(), M::natural(), T::matrix_type(), Data::iolist()) ->
 		 matrix().
 
-create(N,M,T,Data) ->
-    create(N,M,T,true,Data).
+create(N,M,Type,Data) when ?is_natural(N), ?is_natural(M), is_atom(Type),
+			   ?is_iolist(Data) ->
+    create_it(N,M,Type,true,Data).
 
-create(N,M,Type,RowMajor,Data) when is_atom(Type) ->
-    create(N,M,encode_type(Type),RowMajor,Data);
-create(N,M,T,RowMajor,Data) when is_integer(N), N>0,
-				 is_integer(M), M>0,
-				 is_integer(T),
-				 (is_list(Data) orelse is_binary(Data)) ->
+create(N,M,Type,RowMajor,Data) when ?is_natural(N), ?is_natural(M),
+				    is_atom(Type), is_boolean(RowMajor),
+				    ?is_iolist(Data) ->
+    create_it(N,M,Type,RowMajor,Data).
+
+create_it(N,M,Type,RowMajor,Data) ->
+    T = encode_type(Type),
     create_(N,M,T,RowMajor,Data).
 
 create_(_N,_M,_T,_RowMajor,_Data) ->
+    ?nif_stub().
+
+%% return matrix as binary data, the data is returned as stored.
+%% if [1,2,3] is stored as int8 rowmajor  <<1,2,3>> is returned
+%% and that goes for column major as well if  <<1,2,3>> is stored
+%% note that print will see things differently
+-spec data(A::matrix()) -> binary().
+data(_A) ->
     ?nif_stub().
 
 -spec copy(Src::matrix()) ->  matrix().
@@ -190,45 +212,70 @@ fill(_Src, _Dst) ->
     ?nif_stub().
 
 %% create matrix from list of lists
-from_list(Rows) ->
+from_list(Rows) when is_list(Rows), is_list(hd(Rows)) ->
     N = length(Rows),
     M = lists:max([length(R) || R <- Rows]),
-    from_list(Rows, N, M).
+    from_list_(Rows, N, M, type_from_lists(Rows), true).
 
-from_list(Rows,Type) ->
+from_list(Rows,RowMajor) when is_list(Rows), is_list(hd(Rows)),
+			      is_boolean(RowMajor) ->
     N = length(Rows),
     M = lists:max([length(R) || R <- Rows]),
-    from_list(Rows,N,M,Type).
+    from_list_(Rows, N, M, type_from_lists(Rows), RowMajor);
+from_list(Rows,Type) when is_list(Rows), is_list(hd(Rows)), is_atom(Type) ->
+    N = length(Rows),
+    M = lists:max([length(R) || R <- Rows]),
+    from_list_(Rows, N, M, encode_type(Type), true).
 
-from_list(Rows, N, M) ->
-    from_list_(Rows, N, M, type_from_lists(Rows)).
 
-from_list(Rows, N, M, Type) when is_atom(Type) ->
-    from_list_(Rows, N, M, encode_type(Type)).
+from_list(Rows,Type, RowMajor) when is_list(Rows), is_list(hd(Rows)), 
+				    is_atom(Type), is_boolean(RowMajor) ->
+    N = length(Rows),
+    M = lists:max([length(R) || R <- Rows]),
+    from_list_(Rows, N, M, encode_type(Type), RowMajor);
+from_list(Rows, N, M) when is_list(Rows), is_list(hd(Rows)),
+			   ?is_natural(N), ?is_natural(M) ->
+    from_list_(Rows, N, M, type_from_lists(Rows), true).
 
-from_list_(Rows, N, M, T) ->
-    Es = from_list_(Rows, 0, N, M, T),
-    create(N, M, T, true, Es).
+from_list(Rows, N, M, RowMajor) when is_list(Rows), is_list(hd(Rows)),
+				     ?is_natural(N), ?is_natural(M),
+				     is_boolean(RowMajor) ->
+    from_list_(Rows, N, M, type_from_lists(Rows), RowMajor);
+from_list(Rows, N, M, Type) when is_list(Rows), is_list(hd(Rows)),
+				 ?is_natural(N), ?is_natural(M),
+				 is_atom(Type) ->
+    from_list_(Rows, N, M, encode_type(Type), true).
 
-from_list_([], N, N, _M, _T) ->
+from_list(Rows, N, M, Type, RowMajor) when is_list(Rows), is_list(hd(Rows)), 
+					   ?is_natural(N), ?is_natural(M),
+					   is_atom(Type), 
+					   is_boolean(RowMajor) ->
+    from_list_(Rows, N, M, encode_type(Type), RowMajor).
+
+from_list_(Rows, N, M, T, RowMajor) ->
+    Es = from_list__(Rows, 0, N, M, T),
+    create_(N, M, T, RowMajor, Es).
+
+from_list__([], N, N, _M, _T) ->
     [];
-from_list_([], I, N, M, T) when I < N ->
+from_list__([], I, N, M, T) when I < N ->
     Pad = lists:duplicate(M, elem_to_bin(T, elem_zero(T))),
-    [Pad | from_list_([], I+1, N, M, T)];
-from_list_([R|Rs], I, N, M, T) ->
+    [Pad | from_list__([], I+1, N, M, T)];
+from_list__([R|Rs], I, N, M, T) ->
     L = length(R),
     Pad = lists:duplicate(M - L, elem_to_bin(T, elem_zero(T))),
     [ [ elem_to_bin(T,E) || E <- R ], Pad |
-      from_list_(Rs, I+1, N, M, T)].
+      from_list__(Rs, I+1, N, M, T)].
 
 %% scan elements and find a matrix type
+-spec type_from_lists([[number()]]) -> encoded_type().
 type_from_lists(Rows) ->
-    lists:foldl(fun(Row,Type) -> 
-			erlang:max(type_from_list(Row),Type) 
+    lists:foldl(fun(Row,Type) ->
+			most_general_type(type_from_list(Row),Type) 
 		end, -1, Rows).
 type_from_list(Elems) ->
     lists:foldl(fun(E,Type) -> 
-			erlang:max(arg_type(E), Type) 
+			most_general_type(arg_type(E), Type)
 		end, -1, Elems).
 
 %%
@@ -241,109 +288,159 @@ to_list(A) ->
     [foldr_row(I, fun(Xij,Acc) -> [Xij|Acc] end, [], A) ||
 	I <- lists:seq(1,N)].
 
--spec normal({N::unsigned(), M::unsigned()}) -> matrix();
-	    ({N::unsigned(), M::unsigned(),T::matrix_type()}) -> matrix().
-normal({N,M}) ->
-    normal(N,M,float64);
-normal({N,M,T}) ->
-    normal(N,M,T).
+-spec to_tuple(X::matrix()) -> tuple().
 
--spec normal({N::unsigned(), M::unsigned()},T::matrix_type()) -> matrix().
-normal({N,M},T) ->
-    normal(N,M,T).
+to_tuple(A) ->
+    list_to_tuple([list_to_tuple(R) ||  R <- to_list(A)]).
 
--spec normal(N::unsigned(), M::unsigned(), T::matrix_type()) -> matrix().
-normal(N,M,T) when is_integer(N), N >= 1,
-		   is_integer(M), M >= 1 ->
-    Type = encode_type(T),
-    A = create(N,M,Type,true,[]),
+-spec normal({N::natural(), M::natural()}) -> matrix();
+	    ({N::natural(), M::natural(),Type::matrix_type()}) -> matrix().
+normal({N,M}) when ?is_natural(N), ?is_natural(M) ->
+    normal_(N,M,float64,true);
+normal({N,M,Type}) when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    normal_(N,M,Type,true).
+
+-spec normal({N::natural(), M::natural()},Type::matrix_type()) -> matrix().
+normal({N,M},Type)  when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    normal_(N,M,Type,true).
+
+-spec normal(N::natural(), M::natural(), Type::matrix_type()) -> matrix().
+normal(N,M,Type) when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    normal_(N,M,Type,true).
+
+-spec normal(N::natural(), M::natural(), T::matrix_type(),
+	     RowMajor::boolean()) -> matrix().
+
+normal(N,M,Type,RowMajor) when ?is_natural(N), ?is_natural(M),
+			       is_atom(Type),is_boolean(RowMajor) ->
+    normal_(N,M,Type,RowMajor).
+
+normal_(N,M,Type,RowMajor) ->
+    A = create_it(N,M,Type,RowMajor,[]),
     apply1(normal, A, A).
 
--spec uniform({N::unsigned(), M::unsigned()}) -> matrix();
-	     ({N::unsigned(), M::unsigned(),T::matrix_type()}) -> matrix().
-uniform({N,M}) ->
-    uniform(N,M,float64);
-uniform({N,M,T}) ->
-    uniform(N,M,T).
+-spec uniform({N::natural(), M::natural()}) -> matrix();
+	     ({N::natural(), M::natural(),Type::matrix_type()}) -> matrix().
+uniform({N,M}) when ?is_natural(N), ?is_natural(M) ->
+    uniform1(N,M,float64,true);
+uniform({N,M,Type}) when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    uniform1(N,M,Type,true).
 
--spec uniform({N::unsigned(), M::unsigned()},T::matrix_type()) -> matrix().
-uniform({N,M},T) ->
-    uniform(N,M,T).
+-spec uniform({N::natural(), M::natural()},Type::matrix_type()) -> matrix().
+uniform({N,M},Type) when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    uniform1(N,M,Type,true).
 
--spec uniform(N::unsigned(), M::unsigned(), T::matrix_type()) -> matrix().
-uniform(N,M,T) when is_integer(N), N >= 1,
-		    is_integer(M), M >= 1 ->
-    Type = encode_type(T),
-    A = create(N,M,Type,true,[]),
+-spec uniform(N::natural(), M::natural(), Type::matrix_type()) -> matrix().
+uniform(N,M,Type) when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    uniform1(N,M,Type,true).
+
+-spec uniform(N::natural(), M::natural(), Type::matrix_type(),
+	      RowMajor::boolean()) -> matrix().
+uniform(N,M,Type,RowMajor) when ?is_natural(N),
+				?is_natural(M),
+				is_atom(Type),
+				is_boolean(RowMajor) ->
+    uniform1(N,M,Type,RowMajor).
+
+uniform1(N,M,Type,RowMajor) ->
+    A = create_it(N,M,Type,RowMajor,[]),
     apply1(uniform, A, A).
 
--spec zero({N::unsigned(), M::unsigned()}) -> matrix();
-	  ({N::unsigned(), M::unsigned(), T::matrix_type()}) -> matrix().
-zero({N,M}) ->
-    zero(N,M,float64);
-zero({N,M,T}) ->
-    zero(N,M,T).
+-spec zero({N::natural(), M::natural()}) -> matrix();
+	  ({N::natural(), M::natural(), T::matrix_type()}) -> matrix().
+zero({N,M}) when ?is_natural(N), ?is_natural(M) ->
+    zero_(N,M,float64,true);
+zero({N,M,T})  when ?is_natural(N), ?is_natural(M) ->
+    zero_(N,M,T,true).
 
--spec zero({N::unsigned(), M::unsigned()}, T::matrix_type()) -> matrix().
-zero({N,M},T) -> zero(N,M,T).
+-spec zero({N::natural(), M::natural()}, T::matrix_type()) -> matrix().
+zero({N,M},T) when ?is_natural(N), ?is_natural(M) ->
+    zero_(N,M,T,true).
 
--spec zero(N::unsigned(), M::unsigned(), T::matrix_type()) -> matrix().
-zero(N,M,Type) when is_integer(N), N >= 1,
-		    is_integer(M), M >= 1 ->
-    constant_(N, M, Type, 0).
+-spec zero(N::natural(), M::natural(), T::matrix_type()) -> matrix().
+zero(N,M,Type) when ?is_natural(N), ?is_natural(M) ->
+    zero_(N,M,Type,true).
 
--spec one({N::unsigned(), M::unsigned()}) -> matrix();
-	 ({N::unsigned(), M::unsigned(), T::matrix_type()}) -> matrix().
-one({N,M}) -> 
-    one(N,M,float64);
-one({N,M,T}) -> 
-    one(N,M,T).
+-spec zero(N::natural(), M::natural(), T::matrix_type(),
+	   RowMajor::boolean()) -> matrix().
+zero(N,M,Type,RowMajor) when ?is_natural(N), ?is_natural(M),
+			     is_boolean(RowMajor) ->
+    zero_(N,M,Type,RowMajor).
 
--spec one({N::unsigned(), M::unsigned()}, T::matrix_type()) -> matrix().
-one({N,M},T) -> one(N,M,T).
+zero_(N,M,T,RowMajor) ->
+    constant_(N,M,T,0,RowMajor).
 
--spec one(N::unsigned(), M::unsigned(), T::matrix_type()) -> matrix().
-one(N,M,Type) when is_integer(N), N >= 1,
-		   is_integer(M), M >= 1 ->
-    constant_(N, M, Type, 1).
 
--spec constant({N::unsigned(),M::unsigned()},C::element_type()) -> matrix();
-	      ({N::unsigned(),M::unsigned(),T::matrix_type()},C::element_type()) ->
+-spec one({N::natural(), M::natural()}) -> matrix();
+	 ({N::natural(), M::natural(), T::matrix_type()}) -> matrix().
+one({N,M})  when ?is_natural(N), ?is_natural(M) ->
+    one_(N,M,float64,true);
+one({N,M,T}) when ?is_natural(N), ?is_natural(M) ->
+    one_(N,M,T,true).
+
+-spec one({N::natural(), M::natural()}, T::matrix_type()) -> matrix().
+one({N,M},T) when ?is_natural(N), ?is_natural(M) ->
+    one_(N,M,T,true).
+
+-spec one(N::natural(), M::natural(), T::matrix_type()) -> matrix().
+one(N,M,Type) when ?is_natural(N),
+		   ?is_natural(M) ->
+    one_(N,M,Type,true).
+
+-spec one(N::natural(), M::natural(), T::matrix_type(),
+	 RowMajor::boolean()) -> matrix().
+one(N,M,Type,RowMajor) when ?is_natural(N), ?is_natural(M),
+			    is_boolean(RowMajor) ->
+    one_(N,M,Type,RowMajor).
+
+one_(N,M,T,RowMajor) ->
+    constant_(N,M,T,1,RowMajor).
+
+-spec constant({N::natural(),M::natural()},C::element_type()) -> matrix();
+	      ({N::natural(),M::natural(),T::matrix_type()},C::element_type()) ->
 		      matrix().
 constant({N,M},C) ->
-    constant_(N,M,arg_type(C),C);
+    constant_(N,M,arg_type(C),C,true);
 constant({N,M,T},C) ->
-    constant_(N,M,T,C).
+    constant_(N,M,T,C,true).
 
--spec constant(N::unsigned(), M::unsigned(),C::element_type()) -> matrix().
+-spec constant(N::natural(), M::natural(),C::element_type()) -> matrix().
 constant({N,M},Type,C) ->
     constant(N,M,Type,C);
-constant(N,M,C) when is_integer(C) ->
-    constant(N,M,int32,C);
+constant(N,M,C) when ?is_natural(N), ?is_natural(M), is_integer(C) ->
+    constant_(N,M,int32,C,true);
 constant(N,M,C) when is_float(C) ->
-    constant(N,M,float32,C);
+    constant_(N,M,float32,C,true);
 constant(N,M,C) when is_tuple(C), tuple_size(C) > 0, tuple_size(C) =< 16 ->
     T = arg_type(C),
-    constant_(N,M,T,C).
+    constant_(N,M,T,C,true).
 
--spec constant(N::unsigned(), M::unsigned(), T::matrix_type(), C::element_type()) ->
+-spec constant(N::natural(), M::natural(), T::matrix_type(), C::element_type()) ->
 		      matrix().
-constant(N,M,Type,C) when is_integer(N), N >= 1,
-			  is_integer(M), M >= 1,
+constant(N,M,Type,C) when ?is_natural(N),
+			  ?is_natural(M),
 			  ?is_constant(C) ->
-    constant_(N,M,Type,C).
+    constant_(N,M,Type,C,true).
 
-constant_(N,M,Type,C) when is_atom(Type) ->
+-spec constant(N::natural(), M::natural(), T::matrix_type(), 
+	       C::element_type(), RowMajor::boolean()) ->  matrix().
+constant(N,M,Type,C,RowMajor) when ?is_natural(N),
+				   ?is_natural(M),
+				   ?is_constant(C),
+				   is_boolean(RowMajor) ->
+    constant_(N,M,Type,C,RowMajor).
+
+constant_(N,M,Type,C,RowMajor) when is_atom(Type) ->
     T = encode_type(Type),
     Bin = elem_to_bin(T,C),
     #matrix { type=T, n=N, m=M, n_stride=0, m_stride=0, k_stride=0,
-	      rowmajor=true, resource=Bin };
-constant_(N,M,T,C) ->
+	      rowmajor=RowMajor, resource=Bin };
+constant_(N,M,T,C,RowMajor) ->
     Bin = elem_to_bin(T,C),
     #matrix { type=T, n=N, m=M, n_stride=0, m_stride=0, k_stride=0,
-	      rowmajor=true, resource=Bin }.
+	      rowmajor=RowMajor, resource=Bin }.
 
--spec rep(N::unsigned(), M::unsigned(), element_type()) -> matrix().
+-spec rep(N::natural(), M::natural(), element_type()) -> matrix().
 rep(N, M, C) when is_integer(C) ->
     rep(N,M,int32,C);
 rep(N, M, C) when is_float(C) ->
@@ -359,7 +456,7 @@ rep(N, M, A) when ?is_matrix(A) ->
 
 rep_(N, M, A) ->
     {Na,Ma,Ta} = signature(A),
-    Dst = create(N*Na,M*Ma,Ta,[]),
+    Dst = create_it(N*Na,M*Ma,Ta,true,[]),
     copy(A, Dst, N, M).
 
 rep(N, M, Type, C) when is_atom(Type), ?is_constant(C) ->
@@ -389,26 +486,36 @@ cdata_(N,T,CData) ->
 	      k_stride=?get_comp_size(T),
 	      rowmajor=true, resource=Bin }.
 
--spec identity({N::unsigned(), M::unsigned()}) -> matrix();
-	      ({N::unsigned(), M::unsigned(), T::matrix_type()}) -> matrix().
-identity({N,M}) ->
-    identity(N,M,float64);
-identity({N,M,T}) ->
-    identity(N,M,T).
+-spec identity({N::natural(), M::natural()}) -> matrix();
+	      ({N::natural(), M::natural(), T::matrix_type()}) -> matrix().
+identity({N,M})  when ?is_natural(N), ?is_natural(M) ->
+    identity1(N,M,float64,true);
+identity({N,M,Type}) when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    identity1(N,M,Type,true).
 
--spec identity({N::unsigned(),M::unsigned()},T::matrix_type()) -> matrix().
-identity({N,M},T) ->
-    identity(N,M,T).
+-spec identity({N::natural(),M::natural()},Type::matrix_type()) -> matrix().
+identity({N,M},Type)  when ?is_natural(N), ?is_natural(M), is_atom(Type) ->
+    identity1(N,M,Type,true).
 
--spec identity(N::unsigned(), M::unsigned(), T::matrix_type()) -> matrix().
-identity(N,M,Type) when is_integer(N), N >= 1,
-			is_integer(M), M >= 1 ->
+-spec identity(N::natural(), M::natural(), Type::matrix_type()) -> matrix().
+identity(N,M,Type) when ?is_natural(N),?is_natural(M),is_atom(Type) ->
+    identity1(N,M,Type,true).
+
+-spec identity(N::natural(), M::natural(), Type::matrix_type(), 
+	       RowMajor::boolean()) -> matrix().
+identity(N,M,Type,RowMajor) when ?is_natural(N),
+				 ?is_natural(M),
+				 is_atom(Type),
+				 is_boolean(RowMajor) ->
+    identity1(N,M,Type,RowMajor).
+
+identity1(N,M,Type,RowMajor) ->
     T = encode_type(Type),
-    identity_(N,M,T).
+    identity_(N,M,T,RowMajor).
 
--spec identity_(N::unsigned(), M::unsigned(), T::integer()) -> matrix().
-
-identity_(_N,_M,_T) ->
+-spec identity_(N::natural(), M::natural(), T::encoded_type(),
+		RowMajor::boolean()) -> matrix().
+identity_(_N,_M,_T,_RowMajor) ->
     ?nif_stub().
 
 -spec apply1(Op::atom(), A::matrix()) -> matrix().
@@ -420,7 +527,7 @@ apply1(_A, _Dst, _Op) ->
     ?nif_stub().
 
 %% return dimension in row major order
--spec size(A::matrix()) -> {unsigned(), unsigned()}.
+-spec size(A::matrix()) -> {natural(), natural()}.
 size(_A) ->
     ?nif_stub().
 
@@ -446,7 +553,7 @@ signature(A=#matrix_t{type=T}) ->
     {N,M,decode_type(T)}.
 
 %% like signature but return the type as an integer!
--spec sig(A::matrix()) -> {N::unsigned(),M::unsigned(),Typ::unsigned()}.
+-spec sig(A::matrix()) -> {N::natural(),M::natural(),Typ::unsigned()}.
 sig(#matrix{n=N,m=M,type=T,rowmajor=true}) -> {N,M,T};
 sig(#matrix{n=N,m=M,type=T,rowmajor=false}) -> {M,N,T};
 sig(A=#matrix_t{type=T}) -> {N,M} = size(A), {N,M,T}.
@@ -479,7 +586,7 @@ is_float_matrix(#matrix{type=T}) ->
 %% element([[r1,r2,..,rm]],A) -> [[A[r1][1], A[r2][2], ... A[rm][m]]]
 %% element([[c1],[c2],..,[cn]],A) -> [[A[1][c1]], [A[2][c2]], ... [A[n][cn]]]
 %%
--spec element(I::unsigned(),J::unsigned(),X::matrix()) -> element_type().
+-spec element(I::natural(),J::natural(),X::matrix()) -> element_type().
 
 element(_I,_J,_A) ->
     ?nif_stub().
@@ -489,12 +596,12 @@ element(_I,_J,_A) ->
 %% Diag = element(Index, A),
 
 -spec element(I::matrix(),A::matrix()) -> matrix();
-	     ({I::unsigned(),J::unsigned()},A::matrix()) -> element_type().
+	     ({I::natural(),J::natural()},A::matrix()) -> element_type().
 element(_I,_A) ->
     ?nif_stub().
 
 %% DESTRUCTIVE
--spec setelement(I::unsigned(),J::unsigned(),X::matrix(),V::element_type()) ->
+-spec setelement(I::natural(),J::natural(),X::matrix(),V::element_type()) ->
 	  matrix().
 setelement(_I,_J,_X,_V) ->
     ?nif_stub().
@@ -902,7 +1009,7 @@ square(X) ->
 pow(X,0) ->
     identity(size(X),type(X));
 pow(X,N) when is_integer(N), N>0 ->
-    pow_(X, N, identity(size(X),type(X))).
+    pow_(X, N, identity(signature(X))).
 
 pow_(A,1,P) ->
     multiply(A,P);
@@ -998,13 +1105,13 @@ transpose_data(_Src, _Dst) ->
 %%
 %% select a row, return as a matrix with one row
 %%
--spec row(I::unsigned(), A::matrix()) -> matrix().
+-spec row(I::natural(), A::matrix()) -> matrix().
 row(I, A) ->
     {_N,M} = size(A),
     submatrix(I, 1, 1, M, A).
 
 %% select part of a row as row vector
--spec row(I::unsigned(),J1::unsigned(),J2::unsigned(),A::matrix()) -> 
+-spec row(I::natural(),J1::unsigned(),J2::unsigned(),A::matrix()) -> 
 		 matrix().
 
 row(I,J1,J2,A) when J1 =< J2 ->
@@ -1013,12 +1120,12 @@ row(I,J1,J2,A) when J1 =< J2 ->
 %%
 %% select a column, return as a matrix with one column
 %%
--spec column(J::unsigned(), A::matrix()) -> matrix().
+-spec column(J::natural(), A::matrix()) -> matrix().
 column(J, A) ->
     {N,_M} = size(A),
     submatrix(1, J, N, 1, A).
 
--spec column(J::unsigned(),I1::unsigned(),I2::unsigned(),A::matrix()) -> 
+-spec column(J::natural(),I1::unsigned(),I2::unsigned(),A::matrix()) -> 
 		    matrix().
 column(J,I1,I2,A) when I1 =< I2 ->
     submatrix(I1,J,I2-I1+1,1,A).
@@ -1026,8 +1133,8 @@ column(J,I1,I2,A) when I1 =< I2 ->
 %%
 %% select a portion of a matrix
 %%
--spec submatrix(I::unsigned(), J::unsigned(),
-		N::unsigned(), M::unsigned(),
+-spec submatrix(I::natural(), J::natural(),
+		N::natural(), M::natural(),
 		X::matrix()) -> matrix().
 
 submatrix(_I,_J,_N,_M,_A) ->
@@ -1039,7 +1146,7 @@ submatrix(_I,_J,_N,_M,_A) ->
 %%
 
 -spec convolve(F::fun((integer(),integer()) -> T),
-	       N::unsigned(),M::unsigned(),
+	       N::natural(),M::natural(),
 	       Sn::unsigned(), Sm::unsigned(),A::matrix()) ->
 	  [T].
 
@@ -1047,13 +1154,13 @@ convolve(F,N,M,Sn,Sm,#matrix{n=Nx,m=Mx}) when N =< Nx, M =< Mx ->
     [ F(I,J) || I <- lists:seq(1,Nx-N+1,Sn), J <- lists:seq(1,Mx-M+1,Sm)].
 
 -spec convolve(F::fun((integer(),integer()) -> T),
-	       N::unsigned(),M::unsigned(),A::matrix()) -> [T].
+	       N::natural(),M::natural(),A::matrix()) -> [T].
 
 convolve(F,N,M,#matrix{n=Nx,m=Mx}) when N =< Nx, M =< Mx ->
     [ F(I,J) || I <- lists:seq(1,Nx-N+1,1), J <- lists:seq(1,Mx-M+1,1)].
 
 -spec rconvolve(F::fun((integer(),integer()) -> T),
-	       N::unsigned(),M::unsigned(),
+	       N::natural(),M::natural(),
 	       Sn::unsigned(), Sm::unsigned(),A::matrix()) ->
 	  [T].
 
@@ -1066,7 +1173,7 @@ rconvolve(F,N,M,Sn,Sm,#matrix{n=Nx,m=Mx})
     [ F(I,J) || I <- lists:seq(Nx-N+1,1,-Sn), J <- lists:seq(Mx-M+1,1,-Sm)].
 
 -spec rconvolve(F::fun((integer(),integer()) -> T),
-		N::unsigned(),M::unsigned(),A::matrix()) -> [T].
+		N::natural(),M::natural(),A::matrix()) -> [T].
 
 rconvolve(F,N,M,#matrix{n=Nx,m=Mx}) 
   when is_function(F,2),
@@ -1077,18 +1184,18 @@ rconvolve(F,N,M,#matrix{n=Nx,m=Mx})
 %%
 %%
 %%
--spec maxpool(N::unsigned(),M::unsigned(),A::matrix()) -> matrix().
+-spec maxpool(N::natural(),M::natural(),A::matrix()) -> matrix().
 
 maxpool(N, M, A) ->
     maxpool(N, M, 1, 1, A).
 
--spec maxpool(N::unsigned(),M::unsigned(),
+-spec maxpool(N::natural(),M::natural(),
 	      Sn::unsigned(),Sm::unsigned(),A::matrix()) -> matrix().
 
 maxpool(_N, _M, _Sn, _Sm, _A) ->
     ?nif_stub().
 
--spec maxpool(N::unsigned(),M::unsigned(),Sn::unsigned(),Sm::unsigned(),
+-spec maxpool(N::natural(),M::natural(),Sn::unsigned(),Sm::unsigned(),
 	      A::matrix(),Dst::matrix()) ->
 		     matrix().
 
@@ -1096,18 +1203,18 @@ maxpool(_N, _M, _Sn, _Sm, _A, _Dst) ->
     ?nif_stub().
 
 %% l2pool
--spec l2pool(N::unsigned(),M::unsigned(),A::matrix()) -> matrix().
+-spec l2pool(N::natural(),M::natural(),A::matrix()) -> matrix().
 l2pool(N, M, A) ->
     l2pool(N, M, 1, 1, A).
 
 %% l2pool
--spec l2pool(N::unsigned(),M::unsigned(),
+-spec l2pool(N::natural(),M::natural(),
 	     Sn::unsigned(),Sm::unsigned(),A::matrix()) -> matrix().
 
 l2pool(_N, _M, _Sn, _Sm, _A) ->
     ?nif_stub().
 
--spec l2pool(A::matrix(),N::unsigned(),M::unsigned(),
+-spec l2pool(A::matrix(),N::natural(),M::natural(),
 	     Sn::unsigned(),Sm::unsigned(),Dst::matrix()) -> matrix().
 
 l2pool(_N, _M, _Sn, _Sm, _A, _Dst) ->
@@ -1132,27 +1239,27 @@ filter(_W, _Sn, _Sm, _A) ->
 filter(_W, _Sn, _Sm, _A, _Dst) ->
     ?nif_stub().
 
--spec swap(K::integer(), I::integer(), A::matrix(), Axis::1..2) -> matrix().
+-spec swap(K::natural(), I::natural(), A::matrix(), Axis::1..2) -> matrix().
 %% swap row K and I if Axis = 1
 %% swap column K and I if Axis = 2
 swap(_K, _I, _A, _Axis) ->
     ?nif_stub().
 
--spec swap(K::integer(), I::integer(), J::integer(), L::integer(),
+-spec swap(K::natural(), I::natural(), J::natural(), L::natural(),
 	   A::matrix(), Axis::1..2) -> matrix().
 %% swap row K and I if Axis = 1  column from J to L
 %% swap column K and L if Axis = 2  row from J to L
 swap(_K, _I, _J, _L, _A, _Axis) ->
     ?nif_stub().
 
--spec sort(A::matrix(), K::integer()) -> 
+-spec sort(A::matrix(), K::natural()) -> 
 		  matrix();
 	  (A::matrix(), Elems::matrix()) -> 
 		  matrix().
 sort(A,K) -> 
     sort(A, K, 1, []).
 
--spec sort(A::matrix(), K::integer(), Axis::1..2) -> 
+-spec sort(A::matrix(), K::natural(), Axis::1..2) -> 
 		  matrix();
 	  (A::matrix(), Elems::matrix(), Axis::1..2) -> 
 		  matrix().
@@ -1160,7 +1267,7 @@ sort(A,K) ->
 sort(A, K, Axis) ->
     sort(A, K, Axis, []).
 
--spec sort(A::matrix(), K::integer(), Axis::1..2, Opts::[sort_option()]) -> 
+-spec sort(A::matrix(), K::natural(), Axis::1..2, Opts::[sort_option()]) -> 
 		  matrix();
 	  (A::matrix(), Elems::matrix(), Axis::1..2, Opts::[sort_option()]) -> 
 		  matrix().
@@ -1178,30 +1285,30 @@ sort(_A, _K, _Axis, _Opts) ->
 %% Max = element(Index, A),
 
 %% argmax
--spec argmax(A::matrix()) -> {I::integer(),J::integer()}.
+-spec argmax(A::matrix()) -> {I::natural(),J::natural()}.
 argmax(A) ->
     argmax(A, 0, []).
 
--spec argmax(A::matrix(),Axis::0..2) -> {I::integer(),J::integer()} | matrix().
+-spec argmax(A::matrix(),Axis::0..2) -> {I::natural(),J::natural()} | matrix().
 argmax(A,I) ->
     argmax(A,I,[]).
 
 -spec argmax(A::matrix(),Axis::0..2,Opts::[compare_option()]) -> 
-	  {I::integer(),J::integer()} | matrix().
+	  {I::natural(),J::natural()} | matrix().
 argmax(_A,_I,_Opts) ->
     ?nif_stub().
 
 %% argmin
--spec argmin(A::matrix()) -> {I::integer(),J::integer()}.
+-spec argmin(A::matrix()) -> {I::natural(),J::natural()}.
 argmin(A) ->
     argmin(A,0,[]).
 
--spec argmin(A::matrix(),Axis::0..2) -> {I::integer(),J::integer()} | matrix().
+-spec argmin(A::matrix(),Axis::0..2) -> {I::natural(),J::natural()} | matrix().
 argmin(A,I) ->
     argmin(A,I,[]).
 
 -spec argmin(A::matrix(),Axis::0..2,Opts::[compare_option()]) ->
-	  {I::integer(),J::integer()} | matrix().
+	  {I::natural(),J::natural()} | matrix().
 argmin(_A,_I,_Opts) ->
     ?nif_stub().
 
@@ -1238,6 +1345,14 @@ sigmoid(_X) ->
 -spec sigmoid_prime(A::matrix(),Out::matrix()) -> matrix().
 %% Out = sigmoid(A)!!!  sigmoid_prime = Out*(1-Out)
 sigmoid_prime(_A,_Out) ->
+    ?nif_stub().
+
+-spec swish(A::matrix()) -> matrix().
+swish(_X) ->
+    ?nif_stub().
+
+-spec swish_prime(A::matrix(),Out::matrix()) -> matrix().
+swish_prime(_A,_Out) ->
     ?nif_stub().
 
 -spec relu(A::matrix()) -> matrix().
@@ -1289,7 +1404,7 @@ tanh(A) ->
 -spec tanh_prime(A::matrix(),Out::matrix()) -> matrix().
 %% grad'(x) =
 tanh_prime(_A,Out) ->
-    apply1(tanh_prime1, Out).
+    apply1(tanh_prime, Out).
 
 -spec invert(A::matrix()) -> matrix() | false.
 
@@ -1444,29 +1559,56 @@ format_element(X,Prec) when is_float(X) ->
 format_element(X,Prec) when is_tuple(X) ->
     ["{",lists:join(",",[format_element(Xi,Prec)||Xi <-tuple_to_list(X)]),"}"].
 
+%% return the more general of type A and B
+most_general_type(-1,A) -> A;
+most_general_type(A,-1) -> A;
+most_general_type(A, A) -> A;
+most_general_type(A, B) ->
+    Av = ?get_vector_size(A),
+    Bv = ?get_vector_size(B),
+    Cv = erlang:max(Av, Bv),
+    Af = ?is_float_type(A),
+    Bf = ?is_float_type(A),
+    if Av =:= Bv ->
+	    if Af =:= Bf -> erlang:max(A, B);
+	       Af -> A;
+	       true -> B
+	    end;
+       true ->
+	    At = ?get_comp_type(A),
+	    Bt = ?get_comp_type(B),
+	    Ct = if Af =:= Bf -> erlang:max(At, Bt);
+		    Af -> At;
+		    true -> Bt
+		 end,
+	    ?make_vector_type2(Cv, Ct)
+    end.
 
-%% get argument type
-scalar_type(X) when is_integer(X) ->
-    if X >= -16#80, X < 16#80 -> ?int8_t;
-       X >= -16#8000, X < 16#8000 -> ?int16_t;
-       X >= -16#80000000, X < 16#80000000 -> ?int32_t;
-       X >= -16#8000000000000000, X < 16#8000000000000000 -> ?int64_t;
-       true -> ?int128_t
+most_general_type([A]) -> A;
+most_general_type([A|As]) ->
+    most_general_type(A, most_general_type(As)).
+
+-spec arg_type(X::element_type()) -> matrix_type().
+arg_type(X) when not is_tuple(X) ->
+    if is_integer(X) ->
+	    if X >= -16#80, X < 16#80 -> ?int8_t;
+	       X >= -16#8000, X < 16#8000 -> ?int16_t;
+	       X >= -16#80000000, X < 16#80000000 -> ?int32_t;
+	       X >= -16#8000000000000000, X < 16#8000000000000000 -> ?int64_t;
+	       true -> ?int128_t
+	    end;
+       is_float(X) ->
+	    ?float32_t
     end;
-scalar_type(X) when is_float(X) ->
-    ?float32_t.  %% fixme check range? float01 float16... float64..
-
-arg_type(X) when not is_tuple(X) -> scalar_type(X);
 arg_type(X) when tuple_size(X) > 0, tuple_size(X) =< 16 ->
-    type_combine_list(tuple_to_list(X), tuple_size(X)).
-
-%% combine types to the more general one
-type_combine_list(Xs,N) when is_list(Xs), is_integer(N), N>0 ->
-    T = lists:max([arg_type(X) || X <- Xs]),
+    N = tuple_size(X),
+    T = most_general_type([arg_type(Xi) || Xi <- tuple_to_list(X)]),
     ?make_vector_type2(N, T).
+    
 
 elem_to_bin(Type, X) when is_number(X), ?get_vector_size(Type) > 1 ->
-    elem_to_bin(Type, erlang:make_tuple(?get_vector_size(Type), X));
+    elems_to_bin(?get_comp_type(Type), ?get_vector_size(Type),
+		 [X], []);
 elem_to_bin(?uint8_t, X)   -> <<?uint8(X)>>;
 elem_to_bin(?uint16_t, X)  -> <<?uint16(X)>>;
 elem_to_bin(?uint32_t, X)  -> <<?uint32(X)>>;
@@ -1480,14 +1622,18 @@ elem_to_bin(?int128_t, X)  -> <<?int128(X)>>;
 elem_to_bin(?float16_t, X) -> <<?float16(X)>>;
 elem_to_bin(?float32_t, X) -> <<?float32(X)>>;
 elem_to_bin(?float64_t, X) -> <<?float64(X)>>;
-elem_to_bin(Type, X) when is_tuple(X), 
-			  ?get_vector_size(Type) =:= tuple_size(X) ->
-    elems_to_bin(Type band ?COMP_TYPE_MASK, tuple_size(X), X, []).
+elem_to_bin(Type, {X}) -> elem_to_bin(Type, X);
+elem_to_bin(Type, X) when is_tuple(X),
+			  ?get_vector_size(Type) >= tuple_size(X) ->
+    elems_to_bin(?get_comp_type(Type), ?get_vector_size(Type),
+		 tuple_to_list(X), []).
 
-elems_to_bin(_Type, 0, _X, Acc) ->
-    list_to_binary(Acc);
-elems_to_bin(Type, I, X, Acc) ->
-    elems_to_bin(Type, I-1, X, [elem_to_bin(Type,erlang:element(I, X))|Acc]).
+elems_to_bin(_Type, 0, _Xs, Acc) ->
+    list_to_binary(lists:reverse(Acc));
+elems_to_bin(Type, I, [], Acc) ->
+    elems_to_bin(Type, I-1, [], [elem_to_bin(Type,0)|Acc]);
+elems_to_bin(Type, I, [X|Xs], Acc) ->
+    elems_to_bin(Type, I-1, Xs, [elem_to_bin(Type,X)|Acc]).
 
 %% util 
 -define(FLOAT16_EXP_BITS, 5).
@@ -1647,8 +1793,8 @@ decode_type(T) ->
 	?float64x3_t -> float64x3;
 	?float64x4_t -> float64x4;
 	VT when VT > ?COMP_TYPE_MASK ->
-	    CompType = decode_type(VT band ?COMP_TYPE_MASK),
-	    VecSize = (VT bsr 5)+1,
+	    CompType = ?get_comp_type(VT),
+	    VecSize = ?get_vector_size(VT),
 	    list_to_atom(atom_to_list(CompType) ++
 			     [$x|integer_to_list(VecSize)])
     end.    

@@ -16,7 +16,7 @@
  ***************************************************************************/
 
 #ifdef VPROC
-static void VPROC(byte_t ap, int au,
+static void VPROC(byte_t* ap, int au,
 		  byte_t* bp, int bu,
 		  byte_t* cp, int cu,
 		  size_t n, size_t m

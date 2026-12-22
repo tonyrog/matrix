@@ -86,20 +86,7 @@
 #define OPERATION(a,b) CAT2(op_,OP)((a),(b))
 #include "mt_binary_op.i"
 
-/*
-static mt_binary_func_t CAT3(proc_,NAME,_funcs)[NUM_TYPES] = {
-    [INT8] = (mt_binary_func_t) CAT3(proc_,NAME,_int8),
-    [INT16] = (mt_binary_func_t) CAT3(proc_,NAME,_int16),
-    [INT32] = (mt_binary_func_t) CAT3(proc_,NAME,_int32),
-    [INT64] = (mt_binary_func_t) CAT3(proc_,NAME,_int64),
-    [FLOAT32] = (mt_binary_func_t) CAT3(proc_,NAME,_float32),
-    [FLOAT64] = (mt_binary_func_t) CAT3(proc_,NAME,_float64),
-    [COMPLEX64] = (mt_binary_func_t) CAT3(proc_,NAME,_complex64),
-    [COMPLEX128] = (mt_binary_func_t) CAT3(proc_,NAME,_complex128)
-};
-*/
-
-static binary_op_t CAT3(fun_,NAME,_ops)[NUM_TYPES] = {
+binary_op_t CAT3(fun_,NAME,_ops)[NUM_TYPES] = {
     [UINT8] = (binary_op_t) CAT3(fun_,NAME,_uint8),
     [UINT16] = (binary_op_t) CAT3(fun_,NAME,_uint16),
     [UINT32] = (binary_op_t) CAT3(fun_,NAME,_uint32),

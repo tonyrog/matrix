@@ -31,7 +31,9 @@
 	((((VectorSize)-1) bsl 5) bor (ElemType))).
 
 -define(make_vector_type(VectorSize,ElemExpSize,ScalarType),
-	?make_vector_type2((VectorSize),?make_scalar_type((ElemExpSize),(ScalarType)))).
+	?make_vector_type2((VectorSize),
+			   ?make_scalar_type((ElemExpSize),
+					     (ScalarType)))).
 
 -define(get_scalar_type(T),       ((T) band ?SCALAR_TYPE_MASK)).
 -define(get_comp_type(T),         ((T) band ?COMP_TYPE_MASK)).
@@ -40,6 +42,7 @@
 -define(get_comp_size(T),         (1 bsl ?get_comp_exp_size((T)))).
 -define(get_vector_size(T),       (((T) bsr 5)+1)).
 -define(get_element_size(T), (?get_vector_size(T)*?get_comp_size(T))).
+-define(is_float_type(T), (((T) band 2#10) =:= 2#10)).
 
 %% SclarType
 -define(UINT,    2#00).
@@ -168,6 +171,7 @@
 -define(is_float_scalar(T),
 	(((T) band (?SCALAR_TYPE_MASK bor ?VECTOR_SIZE_MASK)) =:= ?FLOAT)).
 
+-type natural() :: pos_integer().
 -type unsigned() :: non_neg_integer().
 -type matrix_int_type() :: int8|int16|int32|int64|int128.
 -type matrix_uint_type() :: uint8|uint16|uint32|uint64|uint128.
@@ -250,6 +254,3 @@
 
 
 -endif.
-
-
-

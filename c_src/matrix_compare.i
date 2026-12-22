@@ -98,7 +98,7 @@ static mt_binary_func_t CAT3(proc_,NAME,_funcs)[NUM_TYPES] = {
 };
 */
 
-static binary_op_t CAT3(fun_,NAME,_ops)[NUM_TYPES] = {
+binary_op_t CAT3(fun_,NAME,_ops)[NUM_TYPES] = {
     [UINT8] = (binary_op_t) CAT3(fun_,NAME,_uint8),
     [UINT16] = (binary_op_t) CAT3(fun_,NAME,_uint16),
     [UINT32] = (binary_op_t) CAT3(fun_,NAME,_uint32),

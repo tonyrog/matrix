@@ -49,17 +49,7 @@
 #define OPERATION(a,b) CAT2(op128_,OP)((a),(b))
 #include "mt_binary_op.i"
 
-/*
-static mt_binary_func_t CAT3(proc_,NAME,_funcs)[NUM_TYPES] = {
-    [INT8] = (mt_binary_func_t) CAT3(proc_,NAME,_int8),
-    [INT16] = (mt_binary_func_t) CAT3(proc_,NAME,_int16),
-    [INT32] = (mt_binary_func_t) CAT3(proc_,NAME,_int32),
-    [INT64] = (mt_binary_func_t) CAT3(proc_,NAME,_int64),
-    [INT128] = (mt_binary_func_t) CAT3(proc_,NAME,_int128)
-};
-*/
-
-static binary_op_t CAT3(fun_,NAME,_ops)[NUM_TYPES] = {
+binary_op_t CAT3(fun_,NAME,_ops)[NUM_TYPES] = {
     [INT8]  = (binary_op_t) CAT3(fun_,NAME,_int8),
     [INT16] = (binary_op_t) CAT3(fun_,NAME,_int16),
     [INT32] = (binary_op_t) CAT3(fun_,NAME,_int32),

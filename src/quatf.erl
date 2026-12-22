@@ -10,7 +10,7 @@
 
 -compile({no_auto_import, [length/1]}).
 -export([zero/0, one/0]).
--export([new/4, new/3, new/2, new/1]).
+-export([new/4, new/2]).
 -export([length/1, magnitude/1]).
 -export([negate/1]).
 -export([conjugate/1, invert/1]).
@@ -18,13 +18,14 @@
 -export([multiply/2]).
 -export([divide/2]).
 -export([normalize/1]).
+-export([to_axis_angle/1]).
 -export([to_mat/1, from_mat/1]).
--export([rotate/2, arotate/2]).
+-export([rotate/2, passive_rotate/2]).
 -export([to_euler/1]).
 -export([from_euler/3, from_euler/1]).
 
-%% -define(TEST, true).
-%% -export([test/0]).
+-define(TEST, true).
+-export([test/0]).
 
 -type vecf() :: vecf:vec4f().
 -type matf() :: matf:mat44f().
@@ -32,29 +33,34 @@
 
 -export_type([quatf/0]).
 
+-define(EPS, 1.0e-6).  %% small number
+
 -spec zero() -> quatf().
 zero() -> vecf:new(0, 0, 0, 0).
 
 -spec one() -> quatf().
-one() -> vecf:new(1, 0, 0, 0).
+one() -> vecf:new(0, 0, 0, 1).
 
-new(W) when is_number(W) ->
-    vecf:new(0, 0, 0, W);
-new({X,Y,Z}) when is_number(X), is_number(Y), is_number(Z) ->
-    vecf:new(X, Y, Z, 0).
+%% create axis-angle quaternion
+-spec new(A::number()) -> quatf().
+new(A) when is_number(A) ->
+    vecf:new(0,0,0,A).
 
--spec new(X::number(),Y::number(),Z::number(),W::number()) -> quatf().
-new(X,Y,Z,W) when is_number(X), is_number(Y), is_number(Z), is_number(W) ->
-    vecf:new(X,Y,Z,W).
--spec new(X::number(),Y::number(),Z::number()) -> quatf().
-new(X,Y,Z) when is_number(X), is_number(Y), is_number(Z) ->
-    vecf:new(X,Y,Z,0).
+%% create axis-angle quaternion
+-spec new({X::number(),Y::number(),Z::number()}, A::number()) -> quatf();
+	 (V::vecf(), A::number()) -> quatf().
 
--spec new(V::vecf(), A::number()) -> quatf().
+new({X,Y,Z}, A) when is_number(A) ->
+    new(X,Y,Z,A);
 new(V, A) when is_number(A) ->
-    [Xn,Yn,Zn|_] = vecf:to_list(vecf:normalize(V)),
+    [X,Y,Z,_] = vecf:to_list(V),
+    new(X,Y,Z,A).
+
+%% create axis-angle quaternion
+-spec new(X::number(),Y::number(),Z::number(),A::number()) -> quatf().
+new(X,Y,Z,A) when is_number(X), is_number(Y), is_number(Z), is_number(A) ->
     S2 = math:sin(A/2),
-    new(Xn*S2, Yn*S2, Zn*S2, math:cos(A/2)).
+    vecf:new(X*S2, Y*S2, Z*S2, math:cos(A/2)).
 
 -spec normalize(Q::quatf()) -> quatf().
 normalize(Q) ->
@@ -116,13 +122,13 @@ multiply(Q,W) when is_number(W) ->
     vecf:multiply(W, Q);
 multiply(W,Q) when is_number(W) ->
     vecf:multiply(Q, W);
-multiply(Q1,Q2) ->
-    [X1,Y1,Z1,W1] = vecf:to_list(Q1),
-    [X2,Y2,Z2,W2] = vecf:to_list(Q2),
-    vecf:new(W1*X2 + X1*W2 + Y1*Z2 - Z1*Y2,
-	     W1*Y2 + Y1*W2 + Z1*X2 - X1*Z2,
-	     W1*Z2 + Z1*W2 + X1*Y2 - Y1*X2,
-	     W1*W2 - X1*X2 - Y1*Y2 - Z1*Z2).
+multiply(A,B) ->
+    [Ax,Ay,Az,Aw] = vecf:to_list(A),
+    [Bx,By,Bz,Bw] = vecf:to_list(B),
+    vecf:new(Aw*Bx + Ax*Bw + Ay*Bz - Az*By,
+	     Aw*By + Ay*Bw + Az*Bx - Ax*Bz,
+	     Aw*Bz + Az*Bw + Ax*By - Ay*Bx,
+	     Aw*Bw - Ax*Bx - Ay*By - Az*Bz).
 
 -spec divide(A::quatf(),B::quatf()) -> quatf().
 divide(Q,W) when is_number(W), W =/= 0 ->
@@ -136,18 +142,35 @@ divide(Q1,Q2) ->
 	     (Z1*W2 - W1*Z2 + X1*Y2 - Y1*X2) / N2,
 	     (W1*W2 + X1*X2 + Y1*Y2 + Z1*Z2) / N2).
 
+%% convert quaternion to axis-angle
+-spec to_axis_angle(Q::quatf()) -> 
+	  {X::number(),Y::number(),Z::number(),number()}.
+to_axis_angle(Q) ->
+    [X,Y,Z,W] = vecf:to_list(Q),
+    A = 2*math:acos(W),
+    S = math:sqrt(1-W*W),
+    if S < ?EPS ->
+	    {1,0,0,0};
+       true ->
+	    {X/S,Y/S,Z/S,A}
+    end.
+
 %% @doc
 %%   Convert quaternion Q to a 4x4 transformation matrix
 %% @end
 -spec to_mat(Q::quatf()) -> matf().
 to_mat(Q) ->
     [X,Y,Z,W] = vecf:to_list(Q),
-    WW = W*W, XX = X*X, YY = Y*Y, ZZ = Z*Z,
+    %% WW = W*W, 
+    XX = X*X, YY = Y*Y, ZZ = Z*Z,
     XY = X*Y, XZ = X*Z, YZ = Y*Z,
     WX = W*X, WY = W*Y, WZ = W*Z,
-    matf:new(WW+XX-YY-ZZ, 2.0*(XY-WZ), 2*(XZ+WY),
-	     2*(XY+WZ),   WW-XX+YY-ZZ, 2*(YZ-WX),
-	     2*(XZ-WY),   2*(YZ-WX),   WW-XX-YY+ZZ).
+    matf:new(1-2*(YY+ZZ), 2.0*(XY-WZ), 2*(XZ+WY),
+	     2*(XY+WZ),   1-2*(XX+ZZ), 2*(YZ-WX),
+	     2*(XZ-WY),   2*(YZ-WX),   1 - 2*(XX+YY)).
+%%    matf:new(WW+XX-YY-ZZ, 2.0*(XY-WZ), 2*(XZ+WY),
+%%	     2*(XY+WZ),   WW-XX+YY-ZZ, 2*(YZ-WX),
+%%	     2*(XZ-WY),   2*(YZ-WX),   WW-XX-YY+ZZ).
 
 -spec from_mat(M::matf()) -> quatf().
 from_mat(M) ->
@@ -164,19 +187,21 @@ from_mat(M) ->
     new(X,Y,Z,W).
     
 
-%% Passive rotation of vector P by quaternion Q 
+%% Active rotation of vector P by quaternion Q 
 %% Rotate P with respect to coordinate system defined by Q
 %% Assume P.w = 0!
+
 -spec rotate(Q::quatf(),P::vecf()) -> vecf().
-rotate(Q, P)  ->
-    multiply(multiply(Q,P),invert(Q)).
+rotate(Q,P)  ->
+    multiply(multiply(invert(Q),P),Q).
 
 %% Active rotation of vector P by quaternion Q 
 %% Coordinate system is rotated with respect to the point
 %% Assume P.w = 0!
--spec arotate(Q::quatf(),P::vecf()) -> vecf().
-arotate(Q,P)  ->
-    multiply(multiply(invert(Q),new(P)),Q).
+-spec passive_rotate(Q::quatf(),P::vecf()) -> vecf().
+passive_rotate(Q, P)  ->
+    multiply(multiply(Q,P),invert(Q)).
+
 
 %% Convert quaternion to euler angles
 -spec to_euler(Q::quatf()) -> {Roll::number(),Pitch::number(),Yaw::number()}.
@@ -212,46 +237,26 @@ from_euler(Roll,Pitch,Yaw) ->  %% U,V,W
 
 -ifdef(TEST).
 
+-include("test.hrl").
+
 test() ->
-    Q0 = new(1, 0, 0, math:pi()),
-    Q1 = new(0, 1, 0, math:pi()/2),
-    Q2 = new(0, 0, 1, math:pi()/4),
-    R = 7.0,
+    P = vecf:new(1,1,0),
+    matrix:print(P),
+    %% M1 = matf:rotate(math:pi()/2, 1, 0 , 0),
+    M1 = matf:rotate(0, 1, 0, 0),
+    matrix:print(M1),
+    %% Q1 = new(1,0,0,0),
+    %% P1 = rotate(Q1, P),
+    P1 = matf:multiply(M1, P),
+    io:format("P1 ~p~n", [vecf:to_tuple(P1)]),
 
-    io:format("q0:      ~w\n", [ Q0 ]),
-    io:format("q1:      ~w\n", [ Q1 ]),
-    io:format("q2:      ~w\n", [ Q2 ]),
-    io:format("r:       ~w\n", [ R ]),
-    io:format("\n"),
-    io:format("-q0:     ~w\n", [ negate(Q0) ]),
-    io:format("~~q0:     ~w\n", [ conjugate(Q0) ]),
-    io:format("\n"),
-    io:format("r * q0:  ~w\n", [ multiply(R,Q0) ]),
-    io:format("r + q0:  ~w\n", [ add(R,Q0) ]),
-    io:format("q0 / r:  ~w\n", [ divide(Q0,R) ]),
-    io:format("q0 - r:  ~w\n", [ subtract(Q0,R) ]),
-    io:format("\n"),
-    io:format("q0 + q1: ~w\n", [ add(Q0,Q1) ]),
-    io:format("q0 - q1: ~w\n", [ subtract(Q0,Q1) ]),
-    io:format("q0 * q1: ~w\n", [ multiply(Q0,Q1) ]),
-    io:format("q0 / q1: ~w\n", [ divide(Q0,Q1) ]),
-    io:format("\n"),
-    io:format("q0 * ~~q0:     ~w\n", [ multiply(Q0,conjugate(Q0)) ]),
-    io:format("q0 + q1*q2:   ~w\n", [ add(Q0, multiply(Q1,Q2)) ]),
-    io:format("(q0 + q1)*q2: ~w\n", [ multiply(add(Q0,Q1),Q2) ]),
-    io:format("q0*q1*q2:     ~w\n", [ multiply(multiply(Q0,Q1),Q2) ]),
-    io:format("(q0*q1)*q2:   ~w\n", [ multiply(multiply(Q0,Q1),Q2) ]),
-    io:format("q0*(q1*q2):   ~w\n", [ multiply(Q0,multiply(Q1,Q2)) ]),
-    io:format("\n"),
-    io:format("||q0||:  ~w\n", [ math:sqrt(norm2_(Q0)) ]),
-    io:format("\n"),
-    io:format("q0*q1 - q1*q0: ~w\n", [ subtract(multiply(Q0,Q1),multiply(Q1,Q0)) ]),
-	    
-    %% Other base types
-    Q5 = new(2),
-    Q6 = new(3),
-    io:format("q5*q6: ~w\n", [multiply(Q5,Q6)]),
+    ?assert_eq(vecf:to_list(P1), [1,1,0,0]),
+
+    Q2 = new(1,0,0,math:pi()/2),
+    P2 = rotate(Q2, P),
+    io:format("P2 ~p~n", [vecf:to_tuple(P2)]),
+    ?assert_eq(vecf:to_list(P2), [1,0,-1,0]),
+
     ok.
+
 -endif.
-
-

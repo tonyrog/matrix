@@ -59,6 +59,8 @@ static int64_t read_int64_float64(byte_t* ptr)
     return (int64_t) *((float64_t*)ptr);
 }
 
+#if 0
+
 static uint64_t read_uint64_int8(byte_t* ptr)
 {
     return (uint64_t) *((uint8_t*)ptr);
@@ -119,6 +121,23 @@ static uint64_t read_uint64_float64(byte_t* ptr)
 {
     return (uint64_t) *((float64_t*)ptr);
 }
+
+static uint64_t (*read_uint64_func[NUM_TYPES])(byte_t*) = {
+    [UINT8] = read_uint64_uint8,
+    [UINT16] = read_uint64_uint16,
+    [UINT32] = read_uint64_uint32,
+    [UINT64] = read_uint64_uint64,
+    [UINT128] = read_uint64_uint128,
+    [INT8] = read_uint64_int8,
+    [INT16] = read_uint64_int16,
+    [INT32] = read_uint64_int32,
+    [INT64] = read_uint64_int64,
+    [INT128] = read_uint64_int128,
+    [FLOAT32] = read_uint64_float32,
+    [FLOAT64] = read_uint64_float64,
+};
+#endif
+
 
 static float64_t read_float64_uint8(byte_t* ptr)
 {
@@ -305,20 +324,6 @@ static void write_float64_float64(byte_t* ptr, float64_t v)
       *((float64_t*)ptr) = (float64_t) v;
 }
 
-static uint64_t (*read_uint64_func[NUM_TYPES])(byte_t*) = {
-    [UINT8] = read_uint64_uint8,
-    [UINT16] = read_uint64_uint16,
-    [UINT32] = read_uint64_uint32,
-    [UINT64] = read_uint64_uint64,
-    [UINT128] = read_uint64_uint128,
-    [INT8] = read_uint64_int8,
-    [INT16] = read_uint64_int16,
-    [INT32] = read_uint64_int32,
-    [INT64] = read_uint64_int64,
-    [INT128] = read_uint64_int128,
-    [FLOAT32] = read_uint64_float32,
-    [FLOAT64] = read_uint64_float64,
-};
 
 static int64_t (*read_int64_func[NUM_TYPES])(byte_t*) = {
     [UINT8] = read_int64_uint8,

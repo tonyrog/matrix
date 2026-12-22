@@ -14,10 +14,10 @@
 
 -export([add/2,
 	 subtract/2,
+	 negate/1,
 	 multiply/2,
 	 pow/2,
-	 negate/1,
-	 sqr/1, 
+	 sqr/1,
 	 det/1,
 	 invert/1, invert33/1,
 	 divide/2
@@ -25,7 +25,8 @@
 
 -export([translate/3, translate/1,
 	 scale/3, scale/1,
-	 rotate/4]).
+	 rotate/4, rotate/2, from_euler/1, from_euler/3]).
+-export([to_tuple/1, to_list/1]).
 -export([print/1,print/2,print/3]).
 -export([format/1,format/2,format/3]).
 
@@ -38,6 +39,10 @@
 
 -define(ELEM_TYPE, float32).
 -define(BIN_ELEM(X), ?float32(X)).
+
+-define(TEST, true).
+-export([test/0]).
+
 
 -spec zero() -> mat44f().
 zero() -> matrix:zero(4, 4, ?ELEM_TYPE).
@@ -88,12 +93,12 @@ new(A11,A12,A13,A14,
 
 -spec translate(Tx::number(),Ty::number(),Tz::number()) -> mat44f().
 translate(Tx,Ty,Tz) when is_number(Tx), is_number(Ty), is_number(Tz) ->
-    new(1, 0, 0, 0,
-	0, 1, 0, 0,
-	0, 0, 1, 1,
+    new(1,  0,  0,  0,
+	0,  1,  0,  0,
+	0,  0,  1,  0,
 	Tx, Ty, Tz, 1).
 -spec translate(V::vecf()) -> mat44f().
-translate(V) when ?is_vector(V) ->
+translate(V) ->
     [Tx,Ty,Tz|_] = matrix:to_list(V),
     translate(Tx, Ty, Tz).
 
@@ -103,32 +108,60 @@ scale(Sx,Sy,Sz) when is_number(Sx), is_number(Sy), is_number(Sz) ->
 	0, Sy, 0,
 	0, 0, Sz).
 -spec scale(V::vecf()) -> mat44f().
-scale(V) when ?is_vector(V) ->
+scale(V) ->
     [Sx,Sy,Sz|_] = matrix:to_list(V),
     translate(Sx, Sy, Sz).
 
 %%
-%% create a matrix that rotate A0 degrees around the
+%% create a matrix that rotate A radians around the
 %% vector {Ux,Uy,UzZ} must be unit vector where Ux^2 + Uy^2 + Uz^2 = 1
 %% This is true for the trivial vectors 
 %% (1,0,0) (0,1,0) (0,0,1) 
 %% 
+-spec rotate(Angle::number(),U::vecf()) ->
+	  mat44f().
+rotate(A,U) when is_number(A) ->
+    [Ux,Uy,Uz|_] = matrix:to_list(U),
+    rotate(A,Ux,Uy,Uz).
 -spec rotate(Angle::number(),Ux::number(),Uy::number(),Uz::number()) ->
 	  mat44f().
-rotate(A0,Ux,Uy,Uz) when is_number(Ux), is_number(Uy), is_number(Uz) ->
-    A = A0*(math:pi()/180),
-    CosA = math:cos(A),
-    SinA = math:sin(A),
-    NCosA = (1-CosA),
+rotate(A,Ux,Uy,Uz) when is_number(A),
+			is_number(Ux), is_number(Uy), is_number(Uz) ->
+    %% assume A is in radians
+    %% and U is a unit vector
+    %% A = A0*(math:pi()/180),
+    C = math:cos(A),
+    S = math:sin(A),
+    NC = (1-C),
+    Uxx    = Ux*Ux,
     Uxy    = Ux*Uy,
     Uxz    = Ux*Uz,
+    Uyy    = Uy*Uy,
     Uyz    = Uy*Uz,
-    UxSinA = Ux*SinA,
-    UySinA = Uy*SinA,
-    UzSinA = Uz*SinA,
-    new(Ux*Ux*NCosA+CosA, Uxy*NCosA-UzSinA, Uxz*NCosA+UySinA,
-	Uxy*NCosA+UzSinA, Uy*Uy*NCosA+CosA, Uyz*NCosA-UxSinA,
-	Uxz*NCosA-UySinA, Uyz*NCosA+UxSinA, Uz*Uz*NCosA+CosA).
+    Uzz    = Uz*Uz,
+    UxS = Ux*S,
+    UyS = Uy*S,
+    UzS = Uz*S,
+    new(Uxx*NC+C,   Uxy*NC-UzS, Uxz*NC+UyS,
+	Uxy*NC+UzS, Uyy*NC+C,   Uyz*NC-UxS,
+	Uxz*NC-UyS, Uyz*NC+UxS, Uzz*NC+C).
+
+-spec from_euler({Roll::number(),Pitch::number(),Yaw::number()}) -> mat44f().
+from_euler({Roll,Pitch,Yaw}) ->
+    from_euler(Roll,Pitch,Yaw).
+    
+-spec from_euler(Roll::number(),Pitch::number(),Yaw::number()) -> mat44f().
+from_euler(Roll,Pitch,Yaw) ->
+    A=Yaw,B=Pitch,G=Roll,
+    CA = math:cos(A),
+    CB = math:cos(B),
+    CG = math:cos(G),
+    SA = math:sin(A),
+    SB = math:sin(B),
+    SG = math:sin(G),
+    new(CB*CG, SA*SB*CG - CA*SG, CA*SB*CG + SA*SG,
+	CB*SG, SA*SB*SG + CA*CG, CA*SB*SG - SA*CG,
+	-SB, SA*CB, CA*CB).
 
 -spec transpose(A::mat44f()) -> mat44f().
 transpose(A) -> 
@@ -260,6 +293,15 @@ invert33(A) ->
 divide(A,B) ->
     multiply(A, invert(B)).
 
+-spec to_tuple(M::mat44f()) -> tuple().
+to_tuple(M) ->
+    matrix:to_tuple(M).
+
+-spec to_list(M::mat44f()) -> [[scalar()]].
+to_list(M) ->
+    matrix:to_list(M).
+
+
 print(A) ->
     matrix:print(A).
 print(A,Prec) ->
@@ -273,3 +315,105 @@ format(A,Prec) ->
     matrix:format(A,Prec).
 format(A,Prec,BENS) ->
     matrix:format(A,Prec,BENS).
+
+-ifdef(TEST).
+
+-include("test.hrl").
+
+test() ->
+    test_new(),
+    test_arith(),
+    test_mat().
+
+test_new() ->
+    A = new({{1,2,3},{4,5,6},{7,8,9}}),
+    ?assert_eq(to_tuple(A), {{1,2,3,0},
+			     {4,5,6,0},
+			     {7,8,9,0},
+			     {0,0,0,1}}),
+    ?assert_eq(to_list(A), [[1,2,3,0],
+			    [4,5,6,0],
+			    [7,8,9,0],
+			    [0,0,0,1]]),
+    B = new({{1,2,3,1},{4,5,6,2},{7,8,9,3},{1,1,1,1}}),
+    ?assert_eq(to_tuple(B), {{1,2,3,1},
+			     {4,5,6,2},
+			     {7,8,9,3},
+			     {1,1,1,1}}),
+    ?assert_eq(to_list(B), [[1,2,3,1],
+			    [4,5,6,2],
+			    [7,8,9,3],
+			    [1,1,1,1]]),
+    ok.
+
+test_arith() ->
+    A = new({{3,2,1},{6,5,4},{9,8,7}}),
+    B = new({{1,2,3},{4,5,6},{7,8,9}}),
+    C = add(A,B),
+    ?assert_eq(to_tuple(C), {{4,4,4,0},
+			     {10,10,10,0},
+			     {16,16,16,0},
+			     {0,0,0,2}}),
+    An = negate(A),
+    ?assert_eq(to_tuple(An), {{-3,-2,-1,0},
+			      {-6,-5,-4,0},
+			      {-9,-8,-7,0},
+			      {0,0,0,-1}}),
+    D = subtract(A,B),
+    ?assert_eq(to_tuple(D), {{2,0,-2,0},
+			     {2,0,-2,0},
+			     {2,0,-2,0},
+			     {0,0,0,0}}),
+    E = multiply(A,B),
+    ?assert_eq(to_tuple(E), {{18,24,30,0},
+			     {54,69,84,0},
+			     {90,114,138,0},
+			     {0,0,0,1}}),
+
+    F = multiply(A,A),
+    ?assert_eq(to_tuple(F), {{30,24,18,0},
+			     {84,69,54,0},
+			     {138,114,90,0},
+			     {0,0,0,1}}),
+    G = pow(A,2),
+    ?assert_eq(to_tuple(G), {{30,24,18,0},
+			     {84,69,54,0},
+			     {138,114,90,0},
+			     {0,0,0,1}}),
+    H = sqr(A),
+    ?assert_eq(to_tuple(H), {{30,24,18,0},
+			     {84,69,54,0},
+			     {138,114,90,0},
+			     {0,0,0,1}}),
+
+
+    ok.
+
+test_mat() ->
+    A = zero(),
+    ?assert_eq(to_tuple(A), {{0,0,0,0},
+			     {0,0,0,0},
+			     {0,0,0,0},
+			     {0,0,0,0}}),
+    B = one(),
+    ?assert_eq(to_tuple(B), {{1,1,1,1},
+			     {1,1,1,1},
+			     {1,1,1,1},
+			     {1,1,1,1}}),
+    C = id(),
+    ?assert_eq(to_tuple(C), {{1,0,0,0},
+			     {0,1,0,0},
+			     {0,0,1,0},
+			     {0,0,0,1}}),
+    D = new({{1,2,3,1},{4,5,6,2},{7,8,9,3},{1,1,1,1}}),
+    ?assert_eq(to_tuple(transpose(D)),
+	       {{1,4,7,1},
+		{2,5,8,1},
+		{3,6,9,1},
+		{1,2,3,1}}),
+    ok.
+
+
+    
+
+-endif.

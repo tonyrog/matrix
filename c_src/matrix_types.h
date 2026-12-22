@@ -16,8 +16,13 @@ typedef unsigned char byte_t;
 // fixme: configure
 typedef float  float32_t;
 typedef double float64_t;
-typedef struct { int64_t hi; int64_t lo; } int128_t;
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+typedef struct { uint64_t lo; int64_t hi; } int128_t;
+typedef struct { uint64_t lo; uint64_t hi; } uint128_t;
+#else
+typedef struct { int64_t hi; uint64_t lo; } int128_t;
 typedef struct { uint64_t hi; uint64_t lo; } uint128_t;
+#endif
 
 #define UNUSED(a) ((void) a)
 #define VOIDPTR(x) ((void*)&(x))
@@ -184,7 +189,7 @@ typedef float64_t vfloat64_t __attribute__ ((vector_size (VSIZE)));
 #define FLOAT    3
 
 #define VECTOR_SIZE_MASK (0x1e0)
-#define ELEM_SIZE_MASK   (0x01c)
+#define ELEM_SIZE_MASK   (0x01c)  // 0000 0001 1100 = 1111 1110 0011
 #define BASE_TYPE_MASK   (0x003)
 #define SCALAR_TYPE_MASK (0x01f)
 #define TYPE_MASK        (0x1ff)
@@ -212,6 +217,7 @@ typedef float64_t vfloat64_t __attribute__ ((vector_size (VSIZE)));
 #define ELEM_SIZE64  3
 #define ELEM_SIZE128 4
 
+// 000 ELEM:3 BASE:2
 #define    UINT8    make_scalar_type(ELEM_SIZE8,UINT)
 #define    UINT16   make_scalar_type(ELEM_SIZE16,UINT)
 #define    UINT32   make_scalar_type(ELEM_SIZE32,UINT)
@@ -227,6 +233,9 @@ typedef float64_t vfloat64_t __attribute__ ((vector_size (VSIZE)));
 #define    FLOAT32 make_scalar_type(ELEM_SIZE32,FLOAT)
 #define    FLOAT64 make_scalar_type(ELEM_SIZE64,FLOAT)
 #define    VOID    255
+
+// 001 0 INDEX:4
+#define    TYP(i) (0x20 + ((i)&0xf))
 
 typedef uint32_t  matrix_type_t;
 
@@ -288,6 +297,7 @@ typedef union {
     float16_t f16;
     float32_t f32;
     float64_t f64;
+    void*     ptr;
 } scalar0_t;
 
 // base vector/SIMD types (of scalar0 types)
@@ -304,6 +314,20 @@ typedef union {
     float16_t vf16[VSIZE/sizeof(float16_t)];
     float32_t vf32[VSIZE/sizeof(float32_t)];
     float64_t vf64[VSIZE/sizeof(float64_t)];
+    vuint8_t      wu8;
+    vuint16_t     wu16;
+    vuint32_t     wu32;
+    vuint64_t     wu64;
+    vuint128_t    wu128;    
+    vint8_t       wi8;
+    vint16_t      wi16;
+    vint32_t      wi32;
+    vint64_t      wi64;
+    vint128_t     wi128;
+    vfloat8_t     wf8;
+    vfloat16_t    wf16;
+    vfloat32_t    wf32;
+    vfloat64_t    wf64;    
     vector_t v;
 } vscalar0_t;
 
@@ -361,7 +385,6 @@ typedef void (*unary_vop_t)(void* src, void* dst);
 typedef void (*binary_vop_t)(void* src1, void* src2, void* dst);
 
 #if defined(__x86_64__) && (VSIZE == 16)
-// FIXME use m256_addsub_ps/pd  for VSIZE==32
 #if defined(__SSE3__)
 #include <pmmintrin.h>
 #endif

@@ -48,17 +48,7 @@
 #define OPERATION(a,b)  CAT2(op128_,OP)((a),(b))
 #include "mtv_binary_op.i"
 
-/*
-static mtv_binary_func_t CAT3(vproc_,NAME,_funcs)[NUM_TYPES] = {
-    [INT8] = (mtv_binary_func_t) CAT3(vproc_,NAME,_int8),
-    [INT16] = (mtv_binary_func_t) CAT3(vproc_,NAME,_int16),
-    [INT32] = (mtv_binary_func_t) CAT3(vproc_,NAME,_int32),
-    [INT64] = (mtv_binary_func_t) CAT3(vproc_,NAME,_int64),
-    [INT128] = (mtv_binary_func_t) CAT3(vproc_,NAME,_int128),	
-};
-*/
-
-static binary_vop_t CAT3(vfun_,NAME,_ops)[NUM_TYPES] = {
+binary_vop_t CAT3(vfun_,NAME,_ops)[NUM_TYPES] = {
     [INT8] = (binary_vop_t) CAT3(vfun_,NAME,_int8),
     [INT16] = (binary_vop_t) CAT3(vfun_,NAME,_int16),
     [INT32] = (binary_vop_t) CAT3(vfun_,NAME,_int32),

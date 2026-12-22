@@ -584,7 +584,7 @@ static void emit_mul(ZAssembler &a, uint8_t type, int dst, int src1, int src2)
     case INT16:      a.imul(reg(dst).r16(), reg(src).r16()); break;
     case UINT32:	
     case INT32:      a.imul(reg(dst).r32(), reg(src).r32()); break;
-    case UINT64:	
+    case UINT64:
     case INT64:      a.imul(reg(dst).r64(), reg(src).r64()); break;
     case FLOAT32: // fixme: how 
     case FLOAT64: // fixme: how
